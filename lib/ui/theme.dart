@@ -1,5 +1,3 @@
-import 'dart:ui' show FontFeature;
-
 import 'package:flutter/material.dart';
 
 /// 颜色与尺寸的唯一来源，页面里不再散落魔法数字。
@@ -16,6 +14,11 @@ class FitColors {
   /// 金标认证用的香槟金。
   static const Color gold = Color(0xFFD8B45A);
   static const Color goldDeep = Color(0xFFA8842F);
+
+  /// 背景极光：给液态玻璃「有东西可折」。只出现在背景里，不用于前景。
+  static const Color auroraCyan = Color(0xFF2BD4E8);
+  static const Color auroraViolet = Color(0xFF7A5CFF);
+  static const Color auroraMagenta = Color(0xFFE85CC8);
 
   static const Color success = Color(0xFF35C759);
   static const Color warning = Color(0xFFF5A524);
@@ -224,9 +227,30 @@ class FitTheme {
           textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
         ),
       ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: dark
+            ? const Color(0xFF151C26).withValues(alpha: 0.94)
+            : Colors.white.withValues(alpha: 0.95),
+        surfaceTintColor: Colors.transparent,
+        elevation: 18,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+          side: BorderSide(
+            color: dark
+                ? Colors.white.withValues(alpha: 0.14)
+                : Colors.black.withValues(alpha: 0.08),
+          ),
+        ),
+      ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        backgroundColor: dark ? const Color(0xFF1B2430) : const Color(0xFF1D2430),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(
+            color: Colors.white.withValues(alpha: 0.14),
+          ),
+        ),
         insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       ),
       listTileTheme: const ListTileThemeData(
@@ -240,11 +264,19 @@ class FitTheme {
         contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide.none,
+          borderSide: BorderSide(
+            color: dark
+                ? Colors.white.withValues(alpha: 0.09)
+                : Colors.black.withValues(alpha: 0.06),
+          ),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide.none,
+          borderSide: BorderSide(
+            color: dark
+                ? Colors.white.withValues(alpha: 0.09)
+                : Colors.black.withValues(alpha: 0.06),
+          ),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),

@@ -41,8 +41,19 @@ class SectionCard extends StatelessWidget {
                   width: 30,
                   height: 30,
                   decoration: BoxDecoration(
-                    color: FitColors.accent.withValues(alpha: 0.12),
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        FitColors.accent.withValues(alpha: 0.20),
+                        FitColors.accent.withValues(alpha: 0.08),
+                      ],
+                    ),
                     borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      width: 0.8,
+                      color: FitColors.accent.withValues(alpha: 0.26),
+                    ),
                   ),
                   child: Icon(icon, size: 17, color: FitTheme.accentOf(context)),
                 ),
@@ -214,7 +225,68 @@ class _BatteryRingPainter extends CustomPainter {
     canvas.drawArc(rect, 0, math.pi * 2, false, paint..color = track);
     final value = progress.clamp(0.0, 1.0).toDouble();
     if (value > 0) {
-      canvas.drawArc(rect, -math.pi / 2, math.pi * 2 * value, false, paint..color = color);
+      final sweepAngle = math.pi * 2 * value;
+      final startTint = color == FitColors.accent
+          ? FitColors.auroraCyan
+          : Color.lerp(color, Colors.white, 0.36)!;
+      final midTint = color == FitColors.accent
+          ? FitColors.accentLight
+          : Color.lerp(color, FitColors.gold, 0.20)!;
+      final arcShader = SweepGradient(
+        startAngle: 0,
+        endAngle: math.max(sweepAngle, 0.08),
+        transform: const GradientRotation(-math.pi / 2),
+        colors: [startTint, midTint, color],
+        stops: const [0.0, 0.45, 1.0],
+      ).createShader(rect);
+
+      // 外发光柔晕
+      canvas.drawArc(
+        rect,
+        -math.pi / 2,
+        sweepAngle,
+        false,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = strokeWidth * 1.45
+          ..strokeCap = StrokeCap.round
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 7)
+          ..color = color.withValues(alpha: 0.32),
+      );
+
+      // 主弧线（色阶渐变）
+      canvas.drawArc(
+        rect,
+        -math.pi / 2,
+        sweepAngle,
+        false,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = strokeWidth
+          ..isAntiAlias = true
+          ..strokeCap = StrokeCap.round
+          ..shader = arcShader,
+      );
+
+      // 弧线末端的镜面亮点
+      if (value > 0.02) {
+        final tipAngle = -math.pi / 2 + sweepAngle;
+        final radius = rect.width / 2;
+        final tip = rect.center +
+            Offset(math.cos(tipAngle), math.sin(tipAngle)) * radius;
+        canvas.drawCircle(
+          tip,
+          strokeWidth * 0.52,
+          Paint()
+            ..color = Colors.white.withValues(alpha: 0.42)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
+        );
+        canvas.drawCircle(
+          tip,
+          strokeWidth * 0.28,
+          Paint()..color = Colors.white.withValues(alpha: 0.92),
+        );
+      }
     }
   }
 
@@ -701,11 +773,23 @@ class StatusChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dark = FitTheme.isDark(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            color.withValues(alpha: dark ? 0.22 : 0.18),
+            color.withValues(alpha: dark ? 0.08 : 0.06),
+          ],
+        ),
         borderRadius: BorderRadius.circular(FitRadius.pill),
+        border: Border.all(
+          width: 0.8,
+          color: color.withValues(alpha: dark ? 0.42 : 0.34),
+        ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -910,6 +994,7 @@ class _SkeletonBoxState extends State<SkeletonBox>
         decoration: BoxDecoration(
           color: FitTheme.faint(context),
           borderRadius: BorderRadius.circular(widget.radius),
+          border: Border.all(color: FitTheme.hairline(context)),
         ),
       ),
     );

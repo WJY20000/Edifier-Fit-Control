@@ -5,7 +5,9 @@ import 'package:edifier_fit/protocol/models.dart';
 import 'package:edifier_fit/protocol/opcodes.dart';
 import 'package:edifier_fit/state/session.dart';
 import 'package:edifier_fit/ui/already_running.dart';
+import 'package:edifier_fit/ui/app.dart';
 import 'package:edifier_fit/ui/device_page.dart';
+import 'package:edifier_fit/ui/glass.dart';
 import 'package:edifier_fit/ui/lab_page.dart';
 import 'package:edifier_fit/ui/scan_page.dart';
 import 'package:edifier_fit/ui/settings_page.dart';
@@ -231,5 +233,164 @@ void main() {
     await session.shutdown();
     await session.shutdown();
     expect(session.phase, SessionPhase.idle);
+  });
+
+  testWidgets('HomeShell 窄屏（暗/亮）：GlassDock 点击与横向拖拽切页无异常', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    for (final brightness in [Brightness.dark, Brightness.light]) {
+      final session = Session();
+      try {
+        await tester.pumpWidget(
+          MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: FitTheme.build(brightness),
+            home: HomeShell(session: session),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 120));
+
+        expect(find.byType(GlassBackdrop), findsOneWidget);
+        expect(find.byType(GlassBarVeil), findsOneWidget);
+        expect(find.byType(GlassDock), findsOneWidget);
+        expect(find.byType(GlassSidebar), findsNothing);
+        expect(tester.widget<GlassDock>(find.byType(GlassDock)).index, 0);
+
+        // 点击 GlassDock 切换到扫描页。
+        await tester.tap(
+          find
+              .descendant(
+                of: find.byType(GlassDock),
+                matching: find.text(session.l10n.t('tab.scan')),
+              )
+              .first,
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 450));
+        expect(tester.widget<GlassDock>(find.byType(GlassDock)).index, 1);
+        expect(
+          find.descendant(
+            of: find.byType(AppBar),
+            matching: find.text(session.l10n.t('tab.scan')),
+          ),
+          findsOneWidget,
+        );
+
+        // 横向拖拽 GlassDock 胶囊切换到更右侧分页。
+        await tester.dragFrom(
+          tester.getCenter(
+            find
+                .descendant(
+                  of: find.byType(GlassDock),
+                  matching: find.text(session.l10n.t('tab.scan')),
+                )
+                .first,
+          ),
+          const Offset(140, 0),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 450));
+        expect(
+          tester.widget<GlassDock>(find.byType(GlassDock)).index,
+          greaterThan(1),
+        );
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        session.dispose();
+      }
+    }
+  });
+
+  testWidgets('HomeShell 宽屏（暗/亮）：GlassSidebar 切换分页无异常', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    for (final brightness in [Brightness.dark, Brightness.light]) {
+      final session = Session();
+      try {
+        await tester.pumpWidget(
+          MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: FitTheme.build(brightness),
+            home: HomeShell(session: session),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 120));
+
+        expect(find.byType(GlassBackdrop), findsOneWidget);
+        expect(find.byType(GlassSidebar), findsOneWidget);
+        expect(find.byType(GlassDock), findsNothing);
+        expect(tester.widget<GlassSidebar>(find.byType(GlassSidebar)).index, 0);
+
+        await tester.tap(
+          find.descendant(
+            of: find.byType(GlassSidebar),
+            matching: find.text(session.l10n.t('tab.lab')),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 450));
+        expect(tester.widget<GlassSidebar>(find.byType(GlassSidebar)).index, 2);
+
+        await tester.tap(
+          find.descendant(
+            of: find.byType(GlassSidebar),
+            matching: find.text(session.l10n.t('tab.settings')),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 450));
+        expect(tester.widget<GlassSidebar>(find.byType(GlassSidebar)).index, 3);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        session.dispose();
+      }
+    }
+  });
+
+  testWidgets('DevicePage 关闭耳机确认弹窗显示正确文案且可取消', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final session = _connectedSession();
+    addTearDown(session.dispose);
+
+    await tester.pumpWidget(
+      _host(DevicePage(session: session, onGoScan: () {})),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+
+    final advancedFinder = find.text(session.l10n.t('device.advanced'));
+    await tester.ensureVisible(advancedFinder);
+    await tester.tap(advancedFinder);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+
+    final powerOffFinder = find.text(session.l10n.t('device.powerOff'));
+    await tester.ensureVisible(powerOffFinder);
+    await tester.tap(powerOffFinder);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('确定要关闭耳机？关闭后需要手动重新开机。'), findsOneWidget);
+    expect(find.text('恢复出厂设置'), findsNothing);
+    expect(find.textContaining('清除配对信息'), findsNothing);
+
+    await tester.tap(find.text(session.l10n.t('common.cancel')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('确定要关闭耳机？关闭后需要手动重新开机。'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 }

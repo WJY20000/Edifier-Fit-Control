@@ -262,7 +262,12 @@ class _LabPageState extends State<LabPage> {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
+          padding: EdgeInsets.fromLTRB(
+            16,
+            6,
+            16,
+            12 + MediaQuery.paddingOf(context).bottom,
+          ),
           child: Row(
             children: [
               Text(
@@ -273,7 +278,7 @@ class _LabPageState extends State<LabPage> {
               ),
               const Spacer(),
               TextButton.icon(
-                onPressed: session.reread,
+                onPressed: session.connected ? session.reread : null,
                 icon: const Icon(Icons.radar_rounded, size: 16),
                 label: Text(l10n.t('lab.reread')),
               ),

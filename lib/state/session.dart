@@ -686,6 +686,8 @@ class Session extends ChangeNotifier {
     _scanSub?.cancel();
     _disconnectSub?.cancel();
     _frameSub?.cancel();
+    UniversalBle.onValueChange = null;
+    ble.dispose();
     _notifications.close();
     engine?.dispose();
     super.dispose();

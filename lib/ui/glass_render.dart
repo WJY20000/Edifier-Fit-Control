@@ -1,4 +1,5 @@
 import 'dart:io' show Platform;
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -207,7 +208,11 @@ class _GlassCaptureState extends State<GlassCapture> {
     // 没变化就不截 —— 这一条是「界面静止时不烧电」的关键。
     if (!_dirty) return;
     // 还没有纹理时必须马上截一张，不能等 interval。
-    if (_generation > 0 && _frame % widget.interval != 0) return;
+    if (_generation > 0 && _frame % widget.interval != 0) {
+      // 跳过间隔帧时仍保留一次排帧，确保滚动/切换停下后的最终画面一定被截到。
+      SchedulerBinding.instance.scheduleFrame();
+      return;
+    }
 
     final object = _key.currentContext?.findRenderObject();
     if (object is! RenderRepaintBoundary) return;
@@ -287,47 +292,247 @@ class _RenderCaptureWatcher extends RenderProxyBox {
   }
 }
 
+/// 一套玻璃的光学参数（对齐 FlClash `LiquidGlassStyle` 的思路，按用途给预设）。
+///
+/// 长度都是 dp。着色器会把 [bevel] / [refraction] 收到面板放得下的大小，
+/// 小按钮和大卡片的弯折比例一致。
+@immutable
+class GlassOptics {
+  const GlassOptics({
+    this.refraction = 26,
+    this.bevel = 18,
+    this.dispersion = 3.2,
+    this.saturation = 1.7,
+    this.brightness = 1.03,
+    this.rim = 0.55,
+    this.line = 0.22,
+    this.glow = 0.30,
+    this.endShade = 0,
+    this.caustic = 0.28,
+    this.contrast = 0,
+    this.light = const Offset(-0.55, -0.83),
+  });
+
+  /// 斜面最外沿的折射深度（正数为凹面斜面，负数为凸起透镜）。
+  final double refraction;
+
+  /// 斜面宽度：越宽，弯折从越靠里的地方开始。
+  final double bevel;
+
+  /// 色散：边缘红紫两端分开多远。
+  final double dispersion;
+
+  /// 鲜艳度：背后颜色先提饱和再染色，玻璃更「通透」。
+  final double saturation;
+  final double brightness;
+
+  /// 定向镜面高光强度。
+  final double rim;
+
+  /// 0.67 dp 轮廓暗线的强度。
+  final double line;
+
+  /// 斜面上的柔光。
+  final double glow;
+
+  /// 胶囊两端压暗强度（prism_ui `endShade`）。
+  final double endShade;
+
+  /// 边缘波长分离焦散高光强度。
+  final double caustic;
+
+  /// 背景对比度自适应染色增厚（prism_ui `contrast`）。
+  final double contrast;
+
+  /// 指向光源的方向（屏幕坐标，y 向下）。默认左上。
+  final Offset light;
+
+  /// 卡片：背后是背景色光，适中的折射 + 明显的色散边。
+  static GlassOptics card(bool dark) => GlassOptics(
+        refraction: 24,
+        bevel: 18,
+        dispersion: 3.4,
+        saturation: dark ? 1.85 : 1.65,
+        brightness: dark ? 1.04 : 1.02,
+        rim: dark ? 0.42 : 0.62,
+        line: dark ? 0.30 : 0.16,
+        glow: dark ? 0.22 : 0.34,
+        caustic: dark ? 0.30 : 0.26,
+        contrast: dark ? -0.25 : 0.25,
+      );
+
+  /// 主卡：比普通卡片更深一档的斜面与棱镜反光。
+  static GlassOptics hero(bool dark) => GlassOptics(
+        refraction: 32,
+        bevel: 24,
+        dispersion: 4.6,
+        saturation: dark ? 2.0 : 1.75,
+        brightness: dark ? 1.05 : 1.02,
+        rim: dark ? 0.48 : 0.66,
+        line: dark ? 0.32 : 0.18,
+        glow: dark ? 0.26 : 0.38,
+        caustic: dark ? 0.38 : 0.32,
+        contrast: dark ? -0.20 : 0.22,
+      );
+
+  /// 胶囊 / 顶栏：更透、更弯，接近 FlClash 的 pill。
+  static GlassOptics pill(bool dark) => GlassOptics(
+        refraction: 32,
+        bevel: 22,
+        dispersion: 4.8,
+        saturation: dark ? 2.15 : 1.95,
+        brightness: dark ? 1.06 : 1.03,
+        rim: dark ? 0.50 : 0.70,
+        line: dark ? 0.34 : 0.18,
+        glow: dark ? 0.26 : 0.38,
+        caustic: dark ? 0.42 : 0.36,
+        contrast: dark ? -0.35 : 0.35,
+      );
+
+  /// 凸起浮动透镜（底部胶囊指示块）：负折射把背景向外折，对齐 prism_ui `LiquidGlassStyle.lens`。
+  static GlassOptics lens(bool dark) => GlassOptics(
+        refraction: -5.5,
+        bevel: 7.0,
+        dispersion: 6.5,
+        saturation: dark ? 1.35 : 1.20,
+        brightness: dark ? 1.18 : 1.04,
+        rim: dark ? 0.46 : 0.68,
+        line: 0.36,
+        glow: 0.18,
+        endShade: 0.055,
+        caustic: dark ? 0.58 : 0.46,
+        contrast: 0,
+      );
+
+  /// 只磨砂、不弯折（铺满的顶栏底）。
+  static GlassOptics flat(bool dark) => GlassOptics(
+        refraction: 0,
+        bevel: 1,
+        dispersion: 0,
+        saturation: dark ? 1.8 : 1.6,
+        brightness: dark ? 1.02 : 1.01,
+        rim: 0,
+        line: 0,
+        glow: 0,
+        endShade: 0,
+        caustic: 0,
+        contrast: 0,
+      );
+
+  GlassOptics copyWith({
+    double? refraction,
+    double? bevel,
+    double? dispersion,
+    double? saturation,
+    double? brightness,
+    double? rim,
+    double? line,
+    double? glow,
+    double? endShade,
+    double? caustic,
+    double? contrast,
+    Offset? light,
+  }) =>
+      GlassOptics(
+        refraction: refraction ?? this.refraction,
+        bevel: bevel ?? this.bevel,
+        dispersion: dispersion ?? this.dispersion,
+        saturation: saturation ?? this.saturation,
+        brightness: brightness ?? this.brightness,
+        rim: rim ?? this.rim,
+        line: line ?? this.line,
+        glow: glow ?? this.glow,
+        endShade: endShade ?? this.endShade,
+        caustic: caustic ?? this.caustic,
+        contrast: contrast ?? this.contrast,
+        light: light ?? this.light,
+      );
+
+  @override
+  bool operator ==(Object other) =>
+      other is GlassOptics &&
+      other.refraction == refraction &&
+      other.bevel == bevel &&
+      other.dispersion == dispersion &&
+      other.saturation == saturation &&
+      other.brightness == brightness &&
+      other.rim == rim &&
+      other.line == line &&
+      other.glow == glow &&
+      other.endShade == endShade &&
+      other.caustic == caustic &&
+      other.contrast == contrast &&
+      other.light == light;
+
+  @override
+  int get hashCode => Object.hash(
+        refraction,
+        bevel,
+        dispersion,
+        saturation,
+        brightness,
+        rim,
+        line,
+        glow,
+        endShade,
+        caustic,
+        contrast,
+        light,
+      );
+}
+
 /// 玻璃面板的画笔：从 [GlassTextures] 里取纹理，按自己的屏幕位置采样。
 ///
 /// 面板自己在纹理里的位置由 [target] 在**绘制时**量（`localToGlobal`）——
 /// 滚动、切页、旋转都不需要重建 widget，也就不会闪。
+///
+/// 采样内容纹理时，背景纹理会垫在内容透明的地方下面一起折射：
+/// 胶囊里既能看到被弯折的卡片，也能看到被弯折的色光。
 class GlassPanePainter extends CustomPainter {
   GlassPanePainter({
     required this.target,
     required this.source,
     required this.radius,
-    required this.refraction,
     required this.frost,
     required this.tint,
+    required this.tintAlpha,
     required this.dark,
-    required this.brightness,
+    required this.optics,
     required this.shaderProvider,
-    this.padding = EdgeInsets.zero,
-  }) : super(repaint: GlassTextures.of(source));
+    this.positionHint,
+  }) : super(
+          repaint: source == GlassSourceKind.content
+              ? Listenable.merge([GlassTextures.content, GlassTextures.backdrop])
+              : GlassTextures.backdrop,
+        );
 
   final GlobalKey target;
   final GlassSourceKind source;
   final double radius;
 
-  /// 折射深度（dp）。0 表示只要磨砂。
-  final double refraction;
-
   /// 磨砂半径（dp）。0 表示完全清晰（纯折射）。
   final double frost;
 
+  /// 玻璃底色与它的不透明度（在着色器里染，镜面高光压在染色上面）。
   final Color tint;
+  final double tintAlpha;
+
   final bool dark;
-  final double brightness;
+  final GlassOptics optics;
 
   /// 由外部注入的 `FragmentShader`（加载失败时为 null → 走纯色回退）。
   final ui.FragmentShader? Function() shaderProvider;
 
-  final EdgeInsets padding;
+  /// 面板在父级中的实时偏移（拖动透镜时每帧触发重绘，避免滞后 1 帧）。
+  final Offset? positionHint;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
-    final texture = GlassTextures.of(source).value;
+    final primary = GlassTextures.of(source).value;
+    final back = GlassTextures.backdrop.value;
+    // 内容纹理还没截到时，退到背景纹理上（总比纯色好）。
+    final texture = primary ?? back;
     final shader = shaderProvider();
 
     // —— 纹理还没准备好：纯色回退，绝不留白洞，也绝不闪 ——
@@ -339,45 +544,66 @@ class GlassPanePainter extends CustomPainter {
     // findRenderObject() 返回的是 RenderObject，而 localToGlobal 在 RenderBox 上
     // —— 必须先收窄，否则编译不过（CI 就是这么挂的）。
     final object = target.currentContext?.findRenderObject();
-    final origin = object is RenderBox
-        ? object.localToGlobal(Offset.zero) - texture.bounds.topLeft
-        : Offset.zero;
+    final global =
+        object is RenderBox ? object.localToGlobal(Offset.zero) : Offset.zero;
+    final origin = global - texture.bounds.topLeft;
+    final hasBack = back != null && !identical(back, texture);
+    final under = hasBack ? back : texture;
+    final backOrigin = global - under.bounds.topLeft;
 
     var index = 0;
     void put(double v) => shader.setFloat(index++, v);
 
-    // 顺序必须和 shaders/glass_pane.frag 一致。
-    put(size.width);
+    // 顺序必须和 shaders/glass_pane.frag 的 uniform 声明一致（35 floats + 2 samplers）。
+    put(size.width); // uSize
     put(size.height);
-    put(texture.pixelWidth);
+    put(texture.pixelWidth); // uTexSize
     put(texture.pixelHeight);
-    put(origin.dx);
+    put(origin.dx); // uOrigin
     put(origin.dy);
-    put(texture.dpr);
+    put(texture.dpr); // uDpr
+    put(under.pixelWidth); // uBackSize
+    put(under.pixelHeight);
+    put(backOrigin.dx); // uBackOrigin
+    put(backOrigin.dy);
+    put(under.dpr); // uBackDpr
+    put(hasBack ? 1.0 : 0.0); // uHasBack
+    put(radius); // uCorners
     put(radius);
     put(radius);
     put(radius);
-    put(radius);
-    put((radius * 0.55).clamp(1.0, 18.0));
-    put(refraction);
-    put((size.shortestSide * 0.012).clamp(0.0, 0.8));
-    put(frost);
-    put(dark ? 0.30 : 0.42);
-    put(dark ? 0.10 : 0.06);
-    put(dark ? 1.14 : 1.20);
-    put(brightness);
-    put(tint.r);
+    put(optics.bevel); // uBevel
+    put(optics.refraction); // uRefraction
+    put(optics.dispersion); // uDispersion
+    put(frost); // uFrost
+    put(optics.rim); // uRim
+    put(optics.line); // uLine
+    put(optics.saturation); // uSaturation
+    put(optics.brightness); // uBrightness
+    put(tint.r); // uTint
     put(tint.g);
     put(tint.b);
-    put(0.0); // tint 的透明度交给外层的渐变染色层，这里只提色相
+    put(tintAlpha.clamp(0.0, 1.0).toDouble());
+    final light = optics.light.distance == 0
+        ? const Offset(0, -1)
+        : optics.light / optics.light.distance;
+    put(light.dx); // uLight
+    put(light.dy);
+    put(optics.glow); // uGlow
+    put(optics.endShade); // uEndShade
+    put(optics.caustic); // uCaustic
+    put(optics.contrast); // uContrast
 
     shader.setImageSampler(0, texture.image);
+    shader.setImageSampler(1, under.image);
     canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
   }
 
   void _paintFallback(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
     final rrect = RRect.fromRectAndRadius(rect, Radius.circular(radius));
+    // 没有着色器时染色要更厚一点：背后没有被提亮的色光，太薄会显脏。
+    final a = (tintAlpha + 0.14).clamp(0.0, 0.92).toDouble();
     canvas.drawRRect(
       rrect,
       Paint()
@@ -385,8 +611,8 @@ class GlassPanePainter extends CustomPainter {
           rect.topLeft,
           rect.bottomRight,
           [
-            tint.withValues(alpha: dark ? 0.62 : 0.72),
-            tint.withValues(alpha: dark ? 0.50 : 0.62),
+            tint.withValues(alpha: math.min(1.0, a + 0.06)),
+            tint.withValues(alpha: math.max(0.0, a - 0.08)),
           ],
         ),
     );
@@ -397,12 +623,12 @@ class GlassPanePainter extends CustomPainter {
       oldDelegate.target != target ||
       oldDelegate.source != source ||
       oldDelegate.radius != radius ||
-      oldDelegate.refraction != refraction ||
       oldDelegate.frost != frost ||
       oldDelegate.tint != tint ||
+      oldDelegate.tintAlpha != tintAlpha ||
       oldDelegate.dark != dark ||
-      oldDelegate.brightness != brightness ||
-      oldDelegate.padding != padding;
+      oldDelegate.optics != optics ||
+      oldDelegate.positionHint != positionHint;
 }
 
 

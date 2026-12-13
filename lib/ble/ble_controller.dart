@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:universal_ble/universal_ble.dart';
@@ -581,6 +580,14 @@ class BleController {
     try {
       await UniversalBle.disconnect(deviceId);
     } catch (_) {}
+  }
+
+  /// 清理全局回调并关闭事件流。
+  void dispose() {
+    UniversalBle.onScanResult = null;
+    UniversalBle.onConnectionChange = null;
+    if (!_scanOut.isClosed) _scanOut.close();
+    if (!_disconnects.isClosed) _disconnects.close();
   }
 }
 

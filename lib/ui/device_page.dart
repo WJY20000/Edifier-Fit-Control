@@ -7,6 +7,7 @@ import '../protocol/models.dart';
 import '../protocol/opcodes.dart';
 import '../state/session.dart';
 import 'glass.dart';
+import 'glass_render.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -300,17 +301,20 @@ class _Hero extends StatelessWidget {
     return GlassSurface(
       radius: FitRadius.hero,
       blur: GlassBlur.hero,
+      optics: GlassOptics.hero(dark),
+      tint: dark ? const Color(0xFF152230) : Colors.white,
+      tintAlpha: dark ? 0.42 : 0.46,
       gradient: LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         colors: dark
             ? [
-                const Color(0xFF1B2C3A).withValues(alpha: 0.72),
-                const Color(0xFF0F161C).withValues(alpha: 0.60),
+                const Color(0xFF1B2C3A).withValues(alpha: 0.42),
+                const Color(0xFF0F161C).withValues(alpha: 0.24),
               ]
             : [
-                Colors.white.withValues(alpha: 0.82),
-                const Color(0xFFEDF2F8).withValues(alpha: 0.68),
+                Colors.white.withValues(alpha: 0.48),
+                const Color(0xFFEDF2F8).withValues(alpha: 0.28),
               ],
       ),
       padding: const EdgeInsets.fromLTRB(20, 20, 18, 20),
@@ -329,9 +333,31 @@ class _Hero extends StatelessWidget {
                   shape: BoxShape.circle,
                   gradient: RadialGradient(
                     colors: [
-                      FitColors.accent.withValues(alpha: dark ? 0.22 : 0.12),
+                      FitColors.accent.withValues(alpha: dark ? 0.26 : 0.14),
                       FitColors.accent.withValues(alpha: 0),
                     ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          // 左下角对称一团冷调青紫柔光，和右上品牌蓝形成棱镜色调。
+          Positioned(
+            left: -50,
+            bottom: -70,
+            child: IgnorePointer(
+              child: Container(
+                width: 190,
+                height: 190,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [
+                      FitColors.auroraViolet.withValues(alpha: dark ? 0.18 : 0.09),
+                      FitColors.auroraCyan.withValues(alpha: dark ? 0.08 : 0.05),
+                      Colors.transparent,
+                    ],
+                    stops: const [0.0, 0.48, 1.0],
                   ),
                 ),
               ),
@@ -391,13 +417,23 @@ class _NoReplyBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final dark = FitTheme.isDark(context);
     final l10n = session.l10n;
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
       decoration: BoxDecoration(
-        color: FitColors.warning.withValues(alpha: 0.10),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            FitColors.warning.withValues(alpha: dark ? 0.16 : 0.14),
+            FitColors.warning.withValues(alpha: dark ? 0.06 : 0.05),
+          ],
+        ),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: FitColors.warning.withValues(alpha: 0.25)),
+        border: Border.all(
+          color: FitColors.warning.withValues(alpha: dark ? 0.34 : 0.30),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -523,9 +559,34 @@ class _NoiseCard extends StatelessWidget {
                 height: 46,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: current == null
-                      ? FitTheme.faint(context)
-                      : FitColors.accent.withValues(alpha: 0.12),
+                  gradient: current == null
+                      ? RadialGradient(
+                          colors: [
+                            FitTheme.faint(context),
+                            FitTheme.faint(context),
+                          ],
+                        )
+                      : RadialGradient(
+                          colors: [
+                            FitColors.accent.withValues(alpha: 0.24),
+                            FitColors.accent.withValues(alpha: 0.08),
+                          ],
+                        ),
+                  border: Border.all(
+                    width: 1,
+                    color: current == null
+                        ? FitTheme.hairline(context)
+                        : FitColors.accent.withValues(alpha: 0.36),
+                  ),
+                  boxShadow: current == null
+                      ? const []
+                      : [
+                          BoxShadow(
+                            color: FitColors.accent.withValues(alpha: 0.22),
+                            blurRadius: 14,
+                            spreadRadius: -3,
+                          ),
+                        ],
                 ),
                 child: Icon(
                   current == null ? Icons.help_outline_rounded : _icon(current),
@@ -607,11 +668,30 @@ class _AmbientInline extends StatelessWidget {
     final l10n = session.l10n;
     final theme = Theme.of(context);
     final current = engine.state.ambientLevel;
+    final dark = FitTheme.isDark(context);
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
       decoration: BoxDecoration(
-        color: FitTheme.faint(context),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: dark
+              ? [
+                  Colors.white.withValues(alpha: 0.06),
+                  Colors.white.withValues(alpha: 0.02),
+                ]
+              : [
+                  Colors.white.withValues(alpha: 0.52),
+                  Colors.white.withValues(alpha: 0.24),
+                ],
+        ),
         borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          width: 0.9,
+          color: dark
+              ? Colors.white.withValues(alpha: 0.10)
+              : Colors.white.withValues(alpha: 0.68),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -904,28 +984,33 @@ class _AdvancedCard extends StatelessWidget {
     final controller = TextEditingController(
       text: session.engine?.state.name ?? session.deviceName ?? '',
     );
-    final name = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(session.l10n.t('device.renameTitle')),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLength: 30,
-          decoration: InputDecoration(hintText: session.l10n.t('device.renameHint')),
+    final String? name;
+    try {
+      name = await showDialog<String>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(session.l10n.t('device.renameTitle')),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            maxLength: 30,
+            decoration: InputDecoration(hintText: session.l10n.t('device.renameHint')),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: Text(session.l10n.t('common.cancel')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(controller.text.trim()),
+              child: Text(session.l10n.t('common.ok')),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: Text(session.l10n.t('common.cancel')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(controller.text.trim()),
-            child: Text(session.l10n.t('common.ok')),
-          ),
-        ],
-      ),
-    );
+      );
+    } finally {
+      controller.dispose();
+    }
     if (name == null || name.isEmpty) return;
     final ok = await session.rename(name);
     if (!context.mounted) return;
@@ -941,7 +1026,7 @@ class _AdvancedCard extends StatelessWidget {
       context: context,
       builder: (context) => AlertDialog(
         title: Text(session.l10n.t('device.powerOff')),
-        content: Text(session.l10n.t('device.resetConfirm')),
+        content: Text(session.l10n.t('device.powerOffConfirm')),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),

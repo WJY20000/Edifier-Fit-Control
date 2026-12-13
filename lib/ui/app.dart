@@ -369,7 +369,7 @@ class _HomeShellState extends State<HomeShell> {
         if (_index == 0)
           IconButton(
             tooltip: l10n.t('device.refreshHint'),
-            onPressed: session.refreshBattery,
+            onPressed: session.connected ? session.refreshBattery : null,
             icon: const Icon(Icons.refresh_rounded),
           ),
         const SizedBox(width: 6),
@@ -439,10 +439,15 @@ class _Brand extends StatelessWidget {
           colors: [FitColors.accentLight, FitColors.accent, FitColors.accentDeep],
         ),
         borderRadius: BorderRadius.circular(width * 0.3),
+        border: Border.all(
+          width: 1,
+          color: Colors.white.withValues(alpha: 0.35),
+        ),
         boxShadow: [
           BoxShadow(
-            color: FitColors.accent.withValues(alpha: 0.28),
-            blurRadius: 16,
+            color: FitColors.accent.withValues(alpha: 0.36),
+            blurRadius: 18,
+            spreadRadius: -2,
             offset: const Offset(0, 6),
           ),
         ],
@@ -508,8 +513,9 @@ class _Header extends StatelessWidget {
       child: GlassSurface(
         radius: 20,
         blur: GlassBlur.bar,
+        optics: GlassOptics.pill(dark),
         tint: dark ? const Color(0xFF141A22) : Colors.white,
-        tintAlpha: dark ? 0.62 : 0.70,
+        tintAlpha: dark ? 0.44 : 0.48,
         padding: const EdgeInsets.fromLTRB(18, 6, 6, 6),
         child: Row(
           children: [

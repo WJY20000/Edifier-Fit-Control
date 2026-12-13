@@ -231,16 +231,17 @@ class SettingsPage extends StatelessWidget {
 
 /// 圆环渐变描边的圆形头像；资源加载失败时退回品牌渐变 + 人形图标。
 class _Avatar extends StatelessWidget {
-  const _Avatar({required this.asset, this.size = 56});
+  const _Avatar({required this.asset});
+
+  static const double _size = 56;
 
   final String asset;
-  final double size;
 
   @override
   Widget build(BuildContext context) {
     final fallback = Container(
-      width: size,
-      height: size,
+      width: _size,
+      height: _size,
       decoration: const BoxDecoration(
         shape: BoxShape.circle,
         gradient: LinearGradient(
@@ -249,7 +250,7 @@ class _Avatar extends StatelessWidget {
           colors: [FitColors.accentLight, FitColors.accentDeep],
         ),
       ),
-      child: Icon(Icons.person_rounded, size: size * 0.5, color: Colors.white),
+      child: const Icon(Icons.person_rounded, size: _size * 0.5, color: Colors.white),
     );
 
     return Container(
@@ -264,8 +265,8 @@ class _Avatar extends StatelessWidget {
       ),
       child: ClipOval(
         child: SizedBox(
-          width: size,
-          height: size,
+          width: _size,
+          height: _size,
           child: Image.asset(
             asset,
             fit: BoxFit.cover,

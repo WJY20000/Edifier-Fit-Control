@@ -51,40 +51,44 @@ class _ScanPageState extends State<ScanPage> {
   Future<void> _connectMac() async {
     final session = widget.session;
     final controller = TextEditingController(text: session.targetMac ?? '');
-    final input = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(session.l10n.t('scan.macTitle')),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              session.l10n.t('scan.macBody'),
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(height: 1.5),
+    final String? input;
+    try {
+      input = await showDialog<String>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(session.l10n.t('scan.macTitle')),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                session.l10n.t('scan.macBody'),
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(height: 1.5),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: controller,
+                autofocus: true,
+                textCapitalization: TextCapitalization.characters,
+                decoration: const InputDecoration(hintText: 'AA:BB:CC:DD:EE:FF'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: Text(session.l10n.t('common.cancel')),
             ),
-            const SizedBox(height: 14),
-            TextField(
-              controller: controller,
-              autofocus: true,
-              textCapitalization: TextCapitalization.characters,
-              decoration: const InputDecoration(hintText: 'AA:BB:CC:DD:EE:FF'),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(controller.text.trim()),
+              child: Text(session.l10n.t('scan.connect')),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: Text(session.l10n.t('common.cancel')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(controller.text.trim()),
-            child: Text(session.l10n.t('scan.connect')),
-          ),
-        ],
-      ),
-    );
-    controller.dispose();
+      );
+    } finally {
+      controller.dispose();
+    }
     if (input == null || input.isEmpty) return;
     final ok = await session.connectByAddress(input);
     if (!mounted) return;

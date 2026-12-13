@@ -159,6 +159,7 @@ class L10n {
     'device.refresh': {'zh': '刷新电量', 'en': 'Refresh battery'},
     'device.disconnect': {'zh': '断开连接', 'en': 'Disconnect'},
     'device.powerOff': {'zh': '关闭耳机', 'en': 'Power off headphones'},
+    'device.powerOffConfirm': {'zh': '确定要关闭耳机？关闭后需要手动重新开机。', 'en': 'Power off the headphones? You will need to turn them back on manually.'},
     'device.reset': {'zh': '恢复出厂设置', 'en': 'Factory reset'},
     'device.resetConfirm': {'zh': '确定要让耳机恢复出厂设置？这会清除配对信息。', 'en': 'Factory reset the headphones? This clears pairing information.'},
 

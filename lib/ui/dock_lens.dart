@@ -1,3 +1,4 @@
+import 'dart:io' show Platform;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -69,12 +70,11 @@ class DockLensProgram {
 /// 真·折射透镜。
 ///
 /// 做法：
-/// 1. 被截图的 [RepaintBoundary]（胶囊里那排图标 + 一层底色）在**上一帧**
+/// 1. 被截图的 [RepaintBoundary]（胶囊里那排透明底图标）在**上一帧**
 ///    已经画好，这里用 `toImageSync` 抓成一张小纹理（只有胶囊那么大，很便宜）；
-/// 2. 透镜用 `Paint.shader` 画：围绕中心放大 [magnify] 倍，边缘再向外弯折
-///    [bend] dp，红蓝通道错开 [dispersion] dp —— 真的在采样，不是复制一份
-///    再 `Transform.scale`；
-/// 3. 抓图有节流（33 ms），透镜停下后不再抓，也不占额外帧。
+/// 2. 透镜用 `Paint.shader` 画：围绕中心放大 [magnify] 倍，边缘沿斜面弯折
+///    [bend] dp，5 点光谱色散 [dispersion] dp + 边缘焦散高光 [caustic]；
+/// 3. 抓图有节流（180 ms），拖动途中用现有纹理仅更新位置，停稳、切换分页或换主题时刷新。
 class DockLensContent extends StatefulWidget {
   const DockLensContent({
     super.key,
@@ -82,11 +82,15 @@ class DockLensContent extends StatefulWidget {
     required this.rect,
     required this.radius,
     required this.dark,
+    this.selected = 0,
+    this.signature = '',
     this.magnify = 1.14,
-    this.bend = 9,
-    this.dispersion = 2.4,
-    this.rim = 0.20,
-    this.darken = 0.10,
+    this.bend = 11.0,
+    this.bevel = 11.2,
+    this.dispersion = 4.0,
+    this.rim = 0.28,
+    this.darken = 0.08,
+    this.caustic = 0.46,
     this.fallback,
   });
 
@@ -101,11 +105,19 @@ class DockLensContent extends StatefulWidget {
   /// 是否深色主题。
   final bool dark;
 
+  /// 当前选中的分页下标（切换时需刷新图标高亮截图）。
+  final int selected;
+
+  /// 文案签名（切换语言时同步刷新透镜里的标签文字）。
+  final String signature;
+
   final double magnify;
   final double bend;
+  final double bevel;
   final double dispersion;
   final double rim;
   final double darken;
+  final double caustic;
 
   /// 着色器 / 截图不可用时画这个（保持旧观感，绝不白屏）。
   final Widget? fallback;
@@ -115,6 +127,16 @@ class DockLensContent extends StatefulWidget {
 }
 
 class _DockLensContentState extends State<DockLensContent> {
+  static final bool _inTest = _detectTest();
+
+  static bool _detectTest() {
+    try {
+      return Platform.environment['FLUTTER_TEST'] == 'true';
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// 截图倍率：透镜还要再放大 1.14 倍，2 倍截图会糊；胶囊很小，
   /// 3 倍也只有 1100×190 左右，代价可以忽略。
   static const double _captureScale = 3.0;
@@ -131,10 +153,13 @@ class _DockLensContentState extends State<DockLensContent> {
   ui.Image? _image;
   int _lastCaptureMs = -100000;
   bool _scheduled = false;
+  bool _settlePending = false;
+  Rect? _settledRect;
 
   @override
   void initState() {
     super.initState();
+    if (_inTest) return;
     // 已经就绪就直接拿（不能在 initState 里 setState）；否则等它加载完。
     _shader = DockLensProgram.create();
     if (_shader == null) {
@@ -149,11 +174,17 @@ class _DockLensContentState extends State<DockLensContent> {
     _scheduleCapture();
   }
 
-  bool _settlePending = false;
-
   @override
   void didUpdateWidget(DockLensContent oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (_inTest) return;
+    if (oldWidget.dark != widget.dark ||
+        oldWidget.selected != widget.selected ||
+        oldWidget.signature != widget.signature) {
+      // 主题、选中项或语言变了：立即在本帧末重新截一次图标与文字，不受节流阻塞。
+      _lastCaptureMs = -100000;
+      _scheduleCapture();
+    }
     if (oldWidget.rect == widget.rect) return;
     // 还在动：只记一笔，等停下来再抓。
     if (_settlePending) return;
@@ -172,8 +203,6 @@ class _DockLensContentState extends State<DockLensContent> {
     });
   }
 
-  Rect? _settledRect;
-
   @override
   void dispose() {
     _image?.dispose();
@@ -186,7 +215,7 @@ class _DockLensContentState extends State<DockLensContent> {
   }
 
   void _scheduleCapture() {
-    if (_scheduled) return;
+    if (_inTest || _scheduled) return;
     _scheduled = true;
     SchedulerBinding.instance.addPostFrameCallback((_) {
       _scheduled = false;
@@ -195,7 +224,7 @@ class _DockLensContentState extends State<DockLensContent> {
   }
 
   void _capture() {
-    if (!mounted) return;
+    if (!mounted || _inTest) return;
     final now = DateTime.now().millisecondsSinceEpoch;
     if (now - _lastCaptureMs < _minGapMs) {
       // 刚抓过：这一轮直接跳过（不排队），等下次停稳再说。
@@ -222,7 +251,8 @@ class _DockLensContentState extends State<DockLensContent> {
     final shader = _shader;
     final image = _image;
     final fallback = widget.fallback ?? const SizedBox.shrink();
-    if (shader == null || image == null) return fallback;
+    if (_inTest || shader == null || image == null) return fallback;
+    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
     return ClipRRect(
       borderRadius: BorderRadius.circular(widget.radius),
       child: CustomPaint(
@@ -235,9 +265,12 @@ class _DockLensContentState extends State<DockLensContent> {
           dark: widget.dark,
           magnify: widget.magnify,
           bend: widget.bend,
+          bevel: widget.bevel,
           dispersion: widget.dispersion,
           rim: widget.rim,
           darken: widget.darken,
+          caustic: widget.caustic,
+          dpr: dpr,
         ),
         child: const SizedBox.expand(),
       ),
@@ -256,9 +289,12 @@ class _LensShaderPainter extends CustomPainter {
     required this.dark,
     required this.magnify,
     required this.bend,
+    required this.bevel,
     required this.dispersion,
     required this.rim,
     required this.darken,
+    required this.caustic,
+    required this.dpr,
   });
 
   final ui.FragmentShader shader;
@@ -271,9 +307,12 @@ class _LensShaderPainter extends CustomPainter {
   final bool dark;
   final double magnify;
   final double bend;
+  final double bevel;
   final double dispersion;
   final double rim;
   final double darken;
+  final double caustic;
+  final double dpr;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -281,6 +320,7 @@ class _LensShaderPainter extends CustomPainter {
     var index = 0;
     void put(double value) => shader.setFloat(index++, value);
 
+    // 顺序必须与 shaders/dock_lens.frag 完全一致（21 floats + 1 sampler）。
     // uSize
     put(size.width);
     put(size.height);
@@ -290,22 +330,25 @@ class _LensShaderPainter extends CustomPainter {
     // uSource（dp）
     put(source.dx);
     put(source.dy);
-    // uScale / uMagnify / uBend / uDispersion / uRadius
+    // uScale / uMagnify / uBend / uBevel / uDispersion / uRadius
     put(scale);
     put(magnify);
     put(bend);
+    put(bevel);
     put(dispersion);
     put(radius);
-    // uTint：一层很淡的底色，深色主题偏冷、浅色偏白
-    final tint = dark ? const Color(0xFF0B1119) : Colors.white;
+    // uTint：极淡的水晶底色，不遮挡底下折射出来的背景与内容
+    final tint = dark ? const Color(0xFF101926) : Colors.white;
     put(tint.r);
     put(tint.g);
     put(tint.b);
-    put(dark ? 0.10 : 0.04);
-    // uBrightness / uRim / uDark
-    put(dark ? 1.06 : 1.02);
+    put(dark ? 0.06 : 0.04);
+    // uBrightness / uRim / uDark / uCaustic / uDpr
+    put(dark ? 1.08 : 1.03);
     put(rim);
     put(darken);
+    put(caustic);
+    put(dpr);
 
     shader.setImageSampler(0, image);
     canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
@@ -320,7 +363,10 @@ class _LensShaderPainter extends CustomPainter {
       oldDelegate.dark != dark ||
       oldDelegate.magnify != magnify ||
       oldDelegate.bend != bend ||
+      oldDelegate.bevel != bevel ||
       oldDelegate.dispersion != dispersion ||
       oldDelegate.rim != rim ||
-      oldDelegate.darken != darken;
+      oldDelegate.darken != darken ||
+      oldDelegate.caustic != caustic ||
+      oldDelegate.dpr != dpr;
 }
