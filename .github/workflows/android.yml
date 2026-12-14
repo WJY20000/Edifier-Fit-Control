@@ -51,11 +51,14 @@ jobs:
           restore-keys: |
             gradle-wrapper-dists-9.3.1-
 
-      # 缓存 Gradle 依赖包，减少对 Maven Central 的重复请求。
+      # 缓存 Gradle 依赖包，减少对 Maven Central 的重复请求（排除锁文件与 GC 元数据）。
       - name: Restore Gradle dependency cache
         uses: actions/cache@v5
         with:
-          path: ~/.gradle/caches/modules-2
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/**/*.lock
+            !~/.gradle/caches/modules-2/gc.properties
           key: gradle-modules-${{ runner.os }}-3.47.7-${{ hashFiles('pubspec.yaml') }}
           restore-keys: |
             gradle-modules-${{ runner.os }}-3.47.7-
@@ -224,33 +227,41 @@ jobs:
       - name: Resolve dependencies
         run: flutter pub get
 
-      # 优先走 Google 官方 Maven Central 镜像，避免直连 repo.maven.apache.org 触发 429 限流。
+      # 将所有 mavenCentral() 原地重定向到 Google 官方镜像，避免直连 repo.maven.apache.org 触发 429 限流，
+      # 同时保留 pluginManagement 中 [google, GoogleMavenCentralMirror, gradlePluginPortal] 的顺序。
       - name: Configure Gradle Maven Central mirror
         shell: bash
         run: |
-          mkdir -p ~/.gradle/init.d
-          cat <<'EOF' > ~/.gradle/init.d/maven-mirrors.gradle
+          gradle_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$gradle_home/init.d"
+          cat <<'EOF' > "$gradle_home/init.d/maven-mirrors.gradle"
           def mirrorUri = java.net.URI.create("https://maven-central.storage-download.googleapis.com/maven2/")
+          def redirectMavenCentral = { repos ->
+              repos.all { repo ->
+                  if (repo instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository && repo.url != null) {
+                      def host = repo.url.host?.toLowerCase()
+                      if (host == "repo.maven.apache.org" || host == "repo1.maven.org") {
+                          repo.setUrl(mirrorUri)
+                      }
+                  }
+              }
+          }
           gradle.beforeSettings { settings ->
+              redirectMavenCentral(settings.pluginManagement.repositories)
               settings.pluginManagement.repositories {
+                  google()
                   maven {
                       name = "GoogleMavenCentralMirror"
                       url = mirrorUri
                   }
-                  google()
                   gradlePluginPortal()
               }
+              redirectMavenCentral(settings.dependencyResolutionManagement.repositories)
           }
           gradle.beforeProject { proj ->
-              proj.buildscript.repositories.maven {
-                  name = "GoogleMavenCentralMirror"
-                  url = mirrorUri
-              }
+              redirectMavenCentral(proj.buildscript.repositories)
               try {
-                  proj.repositories.maven {
-                      name = "GoogleMavenCentralMirror"
-                      url = mirrorUri
-                  }
+                  redirectMavenCentral(proj.repositories)
               } catch (Exception ignored) {
               }
           }
