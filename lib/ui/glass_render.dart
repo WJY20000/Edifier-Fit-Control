@@ -117,7 +117,7 @@ enum GlassSourceKind { backdrop, content }
 ///
 /// 关键点（和 FlClash 的 `_capture` 一样）：
 /// * 截图在 **post-frame** 里做，绝不干扰本帧的绘制；
-/// * 不是每帧都截：`interval` 控制节奏（内容 2 帧一次、背景 8 帧一次）；
+/// * 可按 `interval` 控制节奏（例如内容每 3 帧截一次、背景在重画当帧同步抓取）；
 /// * 没有帧的时候（界面静止）就不截 —— 不额外耗电；
 /// * 旧图在新图发布后**下一帧**才 dispose，避免正在采样的图被回收。
 class GlassCapture extends StatefulWidget {
@@ -127,6 +127,8 @@ class GlassCapture extends StatefulWidget {
     required this.child,
     this.interval = 2,
     this.maxPixelRatio = 2.0,
+    this.pixelRatio,
+    this.bottomExtent,
   });
 
   final GlassSourceKind kind;
@@ -137,6 +139,12 @@ class GlassCapture extends StatefulWidget {
 
   /// 截图的像素比上限：纹理太大既占显存又拖慢光栅化。
   final double maxPixelRatio;
+
+  /// 固定截图像素比；非空时覆盖 [maxPixelRatio] 的 clamp 逻辑（允许小于 1）。
+  final double? pixelRatio;
+
+  /// 非空时只截取子树底部这么高（dp）的一条区域，避免整页截图浪费显存。
+  final double? bottomExtent;
 
   @override
   State<GlassCapture> createState() => _GlassCaptureState();
@@ -215,14 +223,25 @@ class _GlassCaptureState extends State<GlassCapture> {
     }
 
     final object = _key.currentContext?.findRenderObject();
-    if (object is! RenderRepaintBoundary) return;
+    if (object is! _RenderCaptureBoundary) return;
     if (object.size.isEmpty) return;
 
     final ratio = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0;
-    final dpr = ratio.clamp(1.0, widget.maxPixelRatio).toDouble();
+    final dpr =
+        widget.pixelRatio ?? ratio.clamp(1.0, widget.maxPixelRatio).toDouble();
+    var region = Offset.zero & object.size;
+    final extent = widget.bottomExtent;
+    if (extent != null && extent > 0 && extent < object.size.height) {
+      region = Rect.fromLTWH(
+        0,
+        object.size.height - extent,
+        object.size.width,
+        extent,
+      );
+    }
     final ui.Image image;
     try {
-      image = object.toImageSync(pixelRatio: dpr);
+      image = object.captureRegion(region, dpr);
     } catch (_) {
       // 软件渲染 / 测试环境拿不到图：保持上一张，没有就退回纯色。
       // 不清 dirty：下一帧再试一次，成功为止。
@@ -232,7 +251,7 @@ class _GlassCaptureState extends State<GlassCapture> {
 
     final texture = GlassTexture(
       image: image,
-      bounds: object.localToGlobal(Offset.zero) & object.size,
+      bounds: object.localToGlobal(region.topLeft) & region.size,
       dpr: dpr,
       generation: ++_generation,
     );
@@ -251,10 +270,27 @@ class _GlassCaptureState extends State<GlassCapture> {
   Widget build(BuildContext context) {
     // 重建（换主题、换语言）也算一次变化。
     _dirty = true;
-    return RepaintBoundary(
+    return _CaptureBoundary(
       key: _key,
       child: _CaptureWatcher(onPaint: _markDirty, child: widget.child),
     );
+  }
+}
+
+/// 扩展 [RenderRepaintBoundary]，以便通过 `OffsetLayer.toImageSync(region)`
+/// 按指定局部区域与像素比截取纹理。
+class _CaptureBoundary extends SingleChildRenderObjectWidget {
+  const _CaptureBoundary({super.key, required Widget super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderCaptureBoundary();
+}
+
+class _RenderCaptureBoundary extends RenderRepaintBoundary {
+  ui.Image captureRegion(Rect region, double pixelRatio) {
+    final offsetLayer = layer! as OffsetLayer;
+    return offsetLayer.toImageSync(region, pixelRatio: pixelRatio);
   }
 }
 
@@ -500,6 +536,7 @@ class GlassPanePainter extends CustomPainter {
     required this.optics,
     required this.shaderProvider,
     this.positionHint,
+    this.screenDpr,
   }) : super(
           repaint: source == GlassSourceKind.content
               ? Listenable.merge([GlassTextures.content, GlassTextures.backdrop])
@@ -525,6 +562,9 @@ class GlassPanePainter extends CustomPainter {
 
   /// 面板在父级中的实时偏移（拖动透镜时每帧触发重绘，避免滞后 1 帧）。
   final Offset? positionHint;
+
+  /// 屏幕设备像素比（仅用于 1px 轮廓暗线与边缘抗锯齿）；为空时退回纹理 dpr。
+  final double? screenDpr;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -554,7 +594,7 @@ class GlassPanePainter extends CustomPainter {
     var index = 0;
     void put(double v) => shader.setFloat(index++, v);
 
-    // 顺序必须和 shaders/glass_pane.frag 的 uniform 声明一致（35 floats + 2 samplers）。
+    // 顺序必须和 shaders/glass_pane.frag 的 uniform 声明一致（36 floats + 2 samplers）。
     put(size.width); // uSize
     put(size.height);
     put(texture.pixelWidth); // uTexSize
@@ -593,6 +633,7 @@ class GlassPanePainter extends CustomPainter {
     put(optics.endShade); // uEndShade
     put(optics.caustic); // uCaustic
     put(optics.contrast); // uContrast
+    put(screenDpr ?? texture.dpr); // uScreenDpr
 
     shader.setImageSampler(0, texture.image);
     shader.setImageSampler(1, under.image);
@@ -628,7 +669,8 @@ class GlassPanePainter extends CustomPainter {
       oldDelegate.tintAlpha != tintAlpha ||
       oldDelegate.dark != dark ||
       oldDelegate.optics != optics ||
-      oldDelegate.positionHint != positionHint;
+      oldDelegate.positionHint != positionHint ||
+      oldDelegate.screenDpr != screenDpr;
 }
 
 

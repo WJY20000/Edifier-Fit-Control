@@ -55,6 +55,7 @@ uniform float uGlow;
 uniform float uEndShade;
 uniform float uCaustic;
 uniform float uContrast;
+uniform float uScreenDpr;
 
 uniform sampler2D uTexture;
 uniform sampler2D uBack;
@@ -242,10 +243,10 @@ void main() {
   }
 
   // —— 7. 轮廓暗线：玻璃与背景的分界 ——
-  float line = clamp((kLine - inset) * uDpr + 0.5, 0.0, 1.0);
+  float line = clamp((kLine - inset) * uScreenDpr + 0.5, 0.0, 1.0);
   glass.rgb *= 1.0 - uLine * line * (0.55 + 0.45 * abs(normal.x));
 
   // —— 8. 抗锯齿：边缘一像素内渐隐（预乘输出） ——
-  float aa = clamp(-sd * uDpr + 0.5, 0.0, 1.0);
+  float aa = clamp(-sd * uScreenDpr + 0.5, 0.0, 1.0);
   fragColor = clamp(glass, 0.0, 1.0) * aa;
 }

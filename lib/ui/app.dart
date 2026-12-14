@@ -317,9 +317,12 @@ class _HomeShellState extends State<HomeShell> {
                       // 只包 body（不含胶囊本身）—— 没有自我采样。
                       // 每 3 帧最多截一次：60 fps 下 20 Hz，肉眼追不上，
                       // 但同步光栅化的开销少了三分之一。
+                      // 只有底部胶囊采样它（胶囊高约 88dp + 安全区，再留足折射/磨砂余量），
+                      // 只截底部一条即可，大幅降低整页截图的显存占用。
                       child: GlassCapture(
                         kind: GlassSourceKind.content,
                         interval: 3,
+                        bottomExtent: 200 + MediaQuery.viewPaddingOf(context).bottom,
                         child: body,
                       ),
                     ),

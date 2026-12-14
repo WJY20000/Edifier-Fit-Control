@@ -224,6 +224,9 @@ class _GlassSurfaceState extends State<GlassSurface> {
                       dark: dark,
                       optics: optics,
                       shaderProvider: () => _shader,
+                      screenDpr: (MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0)
+                          .clamp(1.0, 2.0)
+                          .toDouble(),
                     ),
                   ),
                 ),
@@ -675,9 +678,12 @@ class _GlassBackdropState extends State<GlassBackdrop>
       children: [
         // 整个背景层被截成一张纹理，所有卡片从这里采样。
         // 只包背景（不含页面内容）—— 所以卡片永远不会采样到卡片，没有反馈。
+        // 背景只有平滑渐变，0.5 倍纹理肉眼看不出差别，显存约为原来的 1/9～1/16；
+        // interval: 1 能在背景重画的同一帧截图，不再硬撑出额外几帧。
         GlassCapture(
           kind: GlassSourceKind.backdrop,
-          interval: 4,
+          interval: 1,
+          pixelRatio: 0.5,
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -779,7 +785,7 @@ typedef _Glow = ({Offset center, double radius, Color color, double alpha});
 
 /// 背景：极光色光 + 极淡棱镜焦散带 + 斜向反光 + 暗角，一个 painter 画完。
 ///
-/// 合成一层是为了省重绘：背景每 200 ms 变一次，纹理每 4 帧重截一次，
+/// 合成一层是为了省重绘：背景每 200 ms 变一次，纹理在重画当帧以 0.5 倍率重截，
 /// 图层越少、合成越轻。
 class _BackdropPainter extends CustomPainter {
   const _BackdropPainter({
@@ -1394,6 +1400,9 @@ class _DockGlassLensState extends State<_DockGlassLens> {
             optics: optics,
             shaderProvider: () => _shader,
             positionHint: widget.position,
+            screenDpr: (MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0)
+                .clamp(1.0, 2.0)
+                .toDouble(),
           ),
           child: const SizedBox.expand(),
         ),
