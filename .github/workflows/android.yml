@@ -232,9 +232,13 @@ jobs:
           cat <<'EOF' > ~/.gradle/init.d/maven-mirrors.gradle
           def mirrorUri = java.net.URI.create("https://maven-central.storage-download.googleapis.com/maven2/")
           gradle.beforeSettings { settings ->
-              settings.pluginManagement.repositories.maven {
-                  name = "GoogleMavenCentralMirror"
-                  url = mirrorUri
+              settings.pluginManagement.repositories {
+                  maven {
+                      name = "GoogleMavenCentralMirror"
+                      url = mirrorUri
+                  }
+                  google()
+                  gradlePluginPortal()
               }
           }
           gradle.beforeProject { proj ->
