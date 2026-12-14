@@ -51,6 +51,15 @@ jobs:
           restore-keys: |
             gradle-wrapper-dists-9.3.1-
 
+      # 缓存 Gradle 依赖包，减少对 Maven Central 的重复请求。
+      - name: Restore Gradle dependency cache
+        uses: actions/cache@v5
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: gradle-modules-${{ runner.os }}-3.47.7-${{ hashFiles('pubspec.yaml') }}
+          restore-keys: |
+            gradle-modules-${{ runner.os }}-3.47.7-
+
       # Gradle 分发包的下载是这一串红灯的根源：
       #   * 模板默认指向 services.gradle.org，它会 307 到 GitHub Releases，
       #     而 GitHub 的 release 资源会回 504（2026-11-08 官方 CDN 也一起 504）；
@@ -214,6 +223,34 @@ jobs:
 
       - name: Resolve dependencies
         run: flutter pub get
+
+      # 优先走 Google 官方 Maven Central 镜像，避免直连 repo.maven.apache.org 触发 429 限流。
+      - name: Configure Gradle Maven Central mirror
+        shell: bash
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat <<'EOF' > ~/.gradle/init.d/maven-mirrors.gradle
+          def mirrorUri = java.net.URI.create("https://maven-central.storage-download.googleapis.com/maven2/")
+          gradle.beforeSettings { settings ->
+              settings.pluginManagement.repositories.maven {
+                  name = "GoogleMavenCentralMirror"
+                  url = mirrorUri
+              }
+          }
+          gradle.beforeProject { proj ->
+              proj.buildscript.repositories.maven {
+                  name = "GoogleMavenCentralMirror"
+                  url = mirrorUri
+              }
+              try {
+                  proj.repositories.maven {
+                      name = "GoogleMavenCentralMirror"
+                      url = mirrorUri
+                  }
+              } catch (Exception ignored) {
+              }
+          }
+          EOF
 
       - name: Build release APK (arm64-v8a)
         shell: bash
