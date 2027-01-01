@@ -15,8 +15,8 @@ class AlreadyRunningApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      theme: FitTheme.build(Brightness.light),
-      darkTheme: FitTheme.build(Brightness.dark),
+      theme: FitTheme.light,
+      darkTheme: FitTheme.dark,
       home: Scaffold(
         body: Builder(
           builder: (context) {
@@ -76,6 +76,7 @@ class AlreadyRunningApp extends StatelessWidget {
                           Container(
                             width: 52,
                             height: 52,
+                            alignment: Alignment.center,
                             decoration: BoxDecoration(
                               gradient: LinearGradient(
                                 begin: Alignment.topLeft,

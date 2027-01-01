@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'platform/single_instance.dart';
 import 'ui/already_running.dart';
 import 'ui/app.dart';
+import 'ui/dock_lens.dart';
+import 'ui/glass_render.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -11,5 +13,8 @@ void main() {
     runApp(const AlreadyRunningApp());
     return;
   }
+  // 尽早并行预热两份着色器，不等首帧构建完才开始加载，加快液态玻璃呈现速度。
+  GlassPaneProgram.warmUp();
+  DockLensProgram.warmUp();
   runApp(const FitApp());
 }

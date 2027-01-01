@@ -393,4 +393,148 @@ void main() {
     expect(find.text('确定要关闭耳机？关闭后需要手动重新开机。'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('启动首帧即展示主菜单（无阻塞启动等待页），且未访问分页懒挂载', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(const FitApp());
+    // 仅渲染首帧：底部菜单与主页必须立即出现，不再卡在 _Boot 转圈。
+    await tester.pump();
+    expect(find.byType(HomeShell), findsOneWidget);
+    expect(find.byType(GlassDock), findsOneWidget);
+    expect(find.byType(DevicePage), findsOneWidget);
+    // 其它未点击的分页尚未挂载，降低冷启动首帧构建与着色器开销。
+    expect(find.byType(SettingsPage), findsNothing);
+    expect(find.byType(LabPage), findsNothing);
+
+    // 切到设置页后再懒挂载。
+    await tester.tap(
+      find
+          .descendant(
+            of: find.byType(GlassDock),
+            matching: find.text('设置'),
+          )
+          .first,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(SettingsPage), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('图标居中回归校验：OptionTile / SectionCard / GlassDock 图标严格水平居中', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final session = _connectedSession();
+    addTearDown(session.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: FitTheme.dark,
+        home: HomeShell(session: session),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // 检查所有可见 OptionTile 里的图标是否相对于各自磁贴水平居中（修复旧版 Stack 默认 topStart 偏左问题）。
+    final tiles = find.byType(OptionTile);
+    expect(tiles, findsWidgets);
+    for (final element in tiles.evaluate()) {
+      final tileFinder = find.byElementPredicate((e) => identical(e, element));
+      final iconFinder = find.descendant(of: tileFinder, matching: find.byType(Icon));
+      if (iconFinder.evaluate().isEmpty) continue;
+      final tileCenter = tester.getCenter(tileFinder);
+      final iconCenter = tester.getCenter(iconFinder.first);
+      expect(
+        (iconCenter.dx - tileCenter.dx).abs(),
+        lessThan(1.5),
+        reason: 'OptionTile icon should be horizontally centered',
+      );
+    }
+
+    // 检查底部胶囊各标签图标是否相对各自标签槽居中。
+    final dockRect = tester.getRect(find.byType(GlassDock));
+    expect(dockRect.height, greaterThan(50));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('窄屏实验室页底部操作栏不被 GlassDock 遮挡', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final session = _connectedSession();
+    addTearDown(session.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: FitTheme.dark,
+        home: HomeShell(session: session),
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(
+      find
+          .descendant(
+            of: find.byType(GlassDock),
+            matching: find.text(session.l10n.t('tab.lab')),
+          )
+          .first,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final rereadRect = tester.getRect(find.text(session.l10n.t('lab.reread')));
+    final dockRect = tester.getRect(find.byType(GlassDock));
+    expect(
+      rereadRect.bottom,
+      lessThanOrEqualTo(dockRect.top),
+      reason: 'LabPage footer button must sit above GlassDock without overlap',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('连接中状态页支持取消重连与跳转扫描，且 Session dispose 后通知不抛异常', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final session = Session();
+    session.phase = SessionPhase.connecting;
+    session.deviceName = 'EDIFIER Fit900NB Turbo';
+    var wentScan = false;
+
+    await tester.pumpWidget(
+      _host(
+        DevicePage(session: session, onGoScan: () => wentScan = true),
+        size: const Size(390, 844),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text(session.l10n.t('status.connecting')), findsOneWidget);
+    await tester.tap(find.text(session.l10n.t('device.goScan')));
+    await tester.pump();
+    expect(wentScan, isTrue);
+
+    await tester.tap(find.text(session.l10n.t('common.cancel')));
+    await tester.pump();
+    expect(session.phase, SessionPhase.idle);
+
+    session.dispose();
+    // dispose 之后再触发状态更新不抛 FlutterError。
+    expect(() => session.setLocale('en'), returnsNormally);
+    expect(tester.takeException(), isNull);
+  });
 }

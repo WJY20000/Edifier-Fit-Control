@@ -270,9 +270,11 @@ class EdifierEngine {
       );
     }
 
-    await _readIdentity();
+    // 先读交互控制项（降噪 / 场景 / 音效 / LDAC），让设备页功能卡片尽快完整呈现，
+    // 再读固件/名称/指纹等次要身份信息。
     await _readNoise();
     await _readOptional();
+    await _readIdentity();
 
     ready = true;
     return NegotiationResult(
@@ -484,6 +486,10 @@ class EdifierEngine {
         ? clamped
         : null;
     confirmed ??= await _readAmbientLevel();
+    if (echo == null && confirmed == null) {
+      _info('设置环境声等级失败：写入与回读均无应答');
+      return false;
+    }
     state.noise = NoiseMode.ambient;
     if (confirmed != null) {
       state.ambientLevel = confirmed;
@@ -522,7 +528,7 @@ class EdifierEngine {
   /// LDAC：0 关 / 1 44.1&48k / 2 96k。
   Future<bool> setLdac(int value) async {
     if (!caps.ldac) return false;
-    await request(
+    final echo = await request(
       Op.settingSet,
       payload: <int>[Op.settingLdac, value],
       timeout: const Duration(milliseconds: 900),
@@ -533,6 +539,11 @@ class EdifierEngine {
         check.payload[0] == Op.settingLdac &&
         check.payload[1] <= 2) {
       state.ldac = check.payload[1];
+      return true;
+    }
+    if (echo == null) {
+      _info('设置 LDAC 失败：写入与回读均无应答');
+      return false;
     }
     return true;
   }

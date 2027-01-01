@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -6,7 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 
-/// 加载 `shaders/glass_pane.frag`，并给每块玻璃发一个独立实例
+/// 加载 `shaders/glass_pane.frag`，并给每块真正需要折射/磨砂的玻璃发一个独立实例
 /// （uniform 各管各的：尺寸、原点、圆角都不一样）。
 class GlassPaneProgram {
   GlassPaneProgram._();
@@ -78,7 +79,7 @@ class GlassTexture {
   /// 截取时的全局位置与尺寸（dp）。
   final Rect bounds;
 
-  /// 截取时的设备像素比。
+  /// 截取时的纹理像素比（可能远低于屏幕 DPR，以大幅节省显存）。
   final double dpr;
 
   /// 递增序号：让 painter 知道换图了。
@@ -93,55 +94,63 @@ class GlassTextureStore extends ValueNotifier<GlassTexture?> {
   GlassTextureStore() : super(null);
 }
 
-/// 全局就两份纹理（和 FlClash 的 atlas 一个思路，只是分了两层）：
+/// 全局仅两份共享纹理：
 ///
-/// * [backdrop]：只有背景（色光、扫光、暗角）。卡片采样它 ——
-///   卡片背后本来就没有别的控件，采样背景既真实又不会自我循环；
-/// * [content]：整页内容（含卡片）。顶栏和底部胶囊采样它 ——
-///   滚动的列表从胶囊下面穿过去时，会被真的折进玻璃里。
-///
-/// 两层互不包含对方，所以永远不会出现「玻璃采样到自己」的反馈。
+/// * [backdrop]：只有静态极光背景（按最长边 <= 320px 降采样，约 200~300 KB 显存）。
+///   所有卡片与侧栏采样它，界面静止时 0 帧重绘、0 显存抖动；
+/// * [content]：仅移动端底部胶囊正下方的一条区域（`bottomExtent`），
+///   只在内容真正变化（滚动、切页、状态更新）时更新，静止时完全零开销。
 class GlassTextures {
   GlassTextures._();
 
   static final GlassTextureStore backdrop = GlassTextureStore();
   static final GlassTextureStore content = GlassTextureStore();
 
+  /// 静态合并的 listenable：避免在 build 里每帧重复分配 `Listenable.merge`。
+  static final Listenable contentAndBackdrop =
+      Listenable.merge([content, backdrop]);
+
   static GlassTextureStore of(GlassSourceKind kind) =>
       kind == GlassSourceKind.content ? content : backdrop;
+
+  static Listenable listenableFor(GlassSourceKind kind) =>
+      kind == GlassSourceKind.content ? contentAndBackdrop : backdrop;
 }
 
 enum GlassSourceKind { backdrop, content }
 
-/// 把一个子树持续截成纹理，发布给所有玻璃面板。
+/// 把一个子树按需截成共享纹理，发布给所有玻璃面板。
 ///
-/// 关键点（和 FlClash 的 `_capture` 一样）：
-/// * 截图在 **post-frame** 里做，绝不干扰本帧的绘制；
-/// * 可按 `interval` 控制节奏（例如内容每 3 帧截一次、背景在重画当帧同步抓取）；
-/// * 没有帧的时候（界面静止）就不截 —— 不额外耗电；
-/// * 旧图在新图发布后**下一帧**才 dispose，避免正在采样的图被回收。
+/// 关键约束：
+/// * 仅在子树真正重绘（`_dirty == true`）时才在 post-frame 里抓图，静止时 0 开销；
+/// * 支持 [maxTextureDimension] 上限，保证大屏 / 4K 窗口下背景纹理仍控制在极小显存内；
+/// * 旧纹理延迟释放，避免正在光栅化的 GPU 指令引用已回收的 `ui.Image`。
 class GlassCapture extends StatefulWidget {
   const GlassCapture({
     super.key,
     required this.kind,
     required this.child,
     this.interval = 2,
-    this.maxPixelRatio = 2.0,
+    this.maxPixelRatio = 1.25,
     this.pixelRatio,
+    this.maxTextureDimension,
     this.bottomExtent,
   });
 
   final GlassSourceKind kind;
   final Widget child;
 
-  /// 每多少帧截一次（1 = 每帧）。
+  /// 每多少帧最多截一次（1 = 立即，2 = 隔帧节流）。
   final int interval;
 
   /// 截图的像素比上限：纹理太大既占显存又拖慢光栅化。
   final double maxPixelRatio;
 
-  /// 固定截图像素比；非空时覆盖 [maxPixelRatio] 的 clamp 逻辑（允许小于 1）。
+  /// 固定截图像素比；非空时覆盖 [maxPixelRatio]（仍受 [maxTextureDimension] 限制）。
   final double? pixelRatio;
+
+  /// 纹理最长边像素上限（px）。背景渐变设 320px 即可平滑无瑕，4K 屏显存直降 >95%。
+  final double? maxTextureDimension;
 
   /// 非空时只截取子树底部这么高（dp）的一条区域，避免整页截图浪费显存。
   final double? bottomExtent;
@@ -152,10 +161,6 @@ class GlassCapture extends StatefulWidget {
 
 class _GlassCaptureState extends State<GlassCapture> {
   /// `flutter test` 会在子进程环境里写 `FLUTTER_TEST=true`。
-  ///
-  /// 测试里不截图：`toImageSync` 在测试光栅器上要么抛异常、要么分配一张
-  /// 全屏纹理；而纹理一发布，监听它的画笔就会请求下一帧，
-  /// `pumpAndSettle()` 会一直等下去。玻璃在测试里走纯色兜底即可。
   static final bool _inTest = _detectTest();
 
   static bool _detectTest() {
@@ -171,12 +176,6 @@ class _GlassCaptureState extends State<GlassCapture> {
   int _generation = 0;
   int _frame = 0;
   bool _scheduled = false;
-
-  /// 子树自上次截图之后有没有重画过。
-  ///
-  /// 这个标志是必须的：截图 → 发布新纹理 → 所有玻璃重画 → 排下一帧 →
-  /// 又截图……如果没有它，界面即使完全静止也会以 `interval` 的节奏
-  /// 一直产帧（每秒 30 次同步光栅化 + 几十 MB 的纹理分配）。
   bool _dirty = true;
 
   @override
@@ -187,12 +186,29 @@ class _GlassCaptureState extends State<GlassCapture> {
 
   @override
   void dispose() {
-    // 先把发布出去的纹理摘掉：否则别处还挂着的玻璃会去采样一张已经释放的图。
     final store = GlassTextures.of(widget.kind);
-    if (identical(store.value, _current)) store.value = null;
-    _current?.image.dispose();
+    final old = _current;
     _current = null;
+    if (identical(store.value, old)) {
+      store.value = null;
+    }
+    if (old != null) {
+      _disposeImageSafely(old.image);
+    }
     super.dispose();
+  }
+
+  /// 延迟释放 `ui.Image`：确保当前帧的 GPU 光栅化完成再回收，避免闪黑或 native 崩溃。
+  static void _disposeImageSafely(ui.Image image) {
+    if (_inTest) {
+      image.dispose();
+      return;
+    }
+    Timer(const Duration(milliseconds: 50), () {
+      try {
+        image.dispose();
+      } catch (_) {}
+    });
   }
 
   /// 由 [_CaptureWatcher] 在子树绘制时调用（绘制阶段，不能 setState）。
@@ -209,26 +225,24 @@ class _GlassCaptureState extends State<GlassCapture> {
 
   void _tick() {
     if (!mounted || _inTest) return;
-    // 只把「下一个 post-frame」重新排上，本身**不会**产生帧：
-    // 没有帧的时候它就静静等着，有帧的时候才轮到它判断要不要截。
+    // 只在有帧渲染时检查是否脏，静止时不会主动 scheduleFrame。
     _schedule();
     _frame++;
-    // 没变化就不截 —— 这一条是「界面静止时不烧电」的关键。
     if (!_dirty) return;
-    // 还没有纹理时必须马上截一张，不能等 interval。
-    if (_generation > 0 && _frame % widget.interval != 0) {
-      // 跳过间隔帧时仍保留一次排帧，确保滚动/切换停下后的最终画面一定被截到。
+    if (_generation > 0 && widget.interval > 1 && _frame % widget.interval != 0) {
+      // 跳过节流帧时排一次后续帧，确保滚动/动画停稳后的最终画面一定被截到。
       SchedulerBinding.instance.scheduleFrame();
       return;
     }
 
     final object = _key.currentContext?.findRenderObject();
     if (object is! _RenderCaptureBoundary) return;
-    if (object.size.isEmpty) return;
+    if (!object.hasSize || object.size.isEmpty) return;
 
     final ratio = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0;
-    final dpr =
-        widget.pixelRatio ?? ratio.clamp(1.0, widget.maxPixelRatio).toDouble();
+    var dpr = widget.pixelRatio ??
+        ratio.clamp(1.0, widget.maxPixelRatio).toDouble();
+
     var region = Offset.zero & object.size;
     final extent = widget.bottomExtent;
     if (extent != null && extent > 0 && extent < object.size.height) {
@@ -239,12 +253,24 @@ class _GlassCaptureState extends State<GlassCapture> {
         extent,
       );
     }
+
+    final maxDim = widget.maxTextureDimension;
+    if (maxDim != null && maxDim > 0) {
+      final longest = math.max(region.width, region.height);
+      if (longest > 0 && longest * dpr > maxDim) {
+        dpr = (maxDim / longest).clamp(0.12, dpr).toDouble();
+      }
+    }
+
     final ui.Image image;
     try {
       image = object.captureRegion(region, dpr);
     } catch (_) {
-      // 软件渲染 / 测试环境拿不到图：保持上一张，没有就退回纯色。
-      // 不清 dirty：下一帧再试一次，成功为止。
+      // 软件渲染 / 图层尚未就绪：保持脏标记，下一帧再试。
+      return;
+    }
+    if (image.width <= 0 || image.height <= 0) {
+      image.dispose();
       return;
     }
     _dirty = false;
@@ -259,16 +285,12 @@ class _GlassCaptureState extends State<GlassCapture> {
     _current = texture;
     GlassTextures.of(widget.kind).value = texture;
     if (previous != null) {
-      // 等这一帧画完再释放，免得正在采样的纹理被回收。
-      SchedulerBinding.instance.addPostFrameCallback((_) {
-        previous.image.dispose();
-      });
+      _disposeImageSafely(previous.image);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    // 重建（换主题、换语言）也算一次变化。
     _dirty = true;
     return _CaptureBoundary(
       key: _key,
@@ -277,8 +299,7 @@ class _GlassCaptureState extends State<GlassCapture> {
   }
 }
 
-/// 扩展 [RenderRepaintBoundary]，以便通过 `OffsetLayer.toImageSync(region)`
-/// 按指定局部区域与像素比截取纹理。
+/// 扩展 [RenderRepaintBoundary]，通过 `OffsetLayer.toImageSync(region)` 按区域与像素比截图。
 class _CaptureBoundary extends SingleChildRenderObjectWidget {
   const _CaptureBoundary({super.key, required Widget super.child});
 
@@ -295,9 +316,6 @@ class _RenderCaptureBoundary extends RenderRepaintBoundary {
 }
 
 /// 贴在采集子树最外层：子树只要重画一次，就把 [GlassCapture] 标脏。
-///
-/// 为什么要单独一个 render object：`RepaintBoundary` 会把重绘隔在自己内部，
-/// 外面的 widget 根本不知道里面动过没有。
 class _CaptureWatcher extends SingleChildRenderObjectWidget {
   const _CaptureWatcher({required this.onPaint, required Widget super.child});
 
@@ -328,159 +346,140 @@ class _RenderCaptureWatcher extends RenderProxyBox {
   }
 }
 
-/// 一套玻璃的光学参数（对齐 FlClash `LiquidGlassStyle` 的思路，按用途给预设）。
+/// Liquid Glass 26 光学参数（参考 AuraPlayer / Kyant0 Backdrop）。
 ///
-/// 长度都是 dp。着色器会把 [bevel] / [refraction] 收到面板放得下的大小，
-/// 小按钮和大卡片的弯折比例一致。
+/// 长度单位均为 dp。着色器使用 `circleMap` 圆弧斜面折射 + 1.5x 扩展法线 +
+/// 角部光学色散 + 45° 双瓣镜面高光，去掉廉价的整圈彩虹描边。
 @immutable
 class GlassOptics {
   const GlassOptics({
-    this.refraction = 26,
+    this.refraction = 16,
     this.bevel = 18,
-    this.dispersion = 3.2,
-    this.saturation = 1.7,
-    this.brightness = 1.03,
+    this.depth = 0.16,
+    this.dispersion = 0.45,
+    this.saturation = 1.50,
+    this.brightness = 1.02,
     this.rim = 0.55,
-    this.line = 0.22,
-    this.glow = 0.30,
-    this.endShade = 0,
-    this.caustic = 0.28,
-    this.contrast = 0,
-    this.light = const Offset(-0.55, -0.83),
+    this.line = 0.12,
+    this.glow = 0.18,
+    this.light = const Offset(-0.7071, -0.7071),
   });
 
-  /// 斜面最外沿的折射深度（正数为凹面斜面，负数为凸起透镜）。
+  /// 斜面折射深度（dp；正数为凹面斜面内折，负数为凸起透镜外扩）。
   final double refraction;
 
-  /// 斜面宽度：越宽，弯折从越靠里的地方开始。
+  /// 斜面宽度（dp，对应 Liquid Glass 26 `refractionHeight`）。
   final double bevel;
 
-  /// 色散：边缘红紫两端分开多远。
+  /// 深度透视系数（0..1，对应 Kyant0 `depthEffect`）。
+  final double depth;
+
+  /// 角部光学色散系数（0..1，对应 Kyant0 `chromaticAberration`）。
   final double dispersion;
 
-  /// 鲜艳度：背后颜色先提饱和再染色，玻璃更「通透」。
+  /// 鲜艳度（Vibrancy，Liquid Glass 26 默认 1.5x）。
   final double saturation;
   final double brightness;
 
-  /// 定向镜面高光强度。
+  /// 45° 双瓣镜面高光强度（对应 Kyant0 `Highlight.Default`）。
   final double rim;
 
-  /// 0.67 dp 轮廓暗线的强度。
+  /// 0.55 dp 极细外轮廓暗线强度（防止浅色玻璃与亮背景融化）。
   final double line;
 
-  /// 斜面上的柔光。
+  /// 斜面内柔光（体现玻璃厚度）。
   final double glow;
 
-  /// 胶囊两端压暗强度（prism_ui `endShade`）。
-  final double endShade;
-
-  /// 边缘波长分离焦散高光强度。
-  final double caustic;
-
-  /// 背景对比度自适应染色增厚（prism_ui `contrast`）。
-  final double contrast;
-
-  /// 指向光源的方向（屏幕坐标，y 向下）。默认左上。
+  /// 指向光源的单位方向（屏幕坐标 y 向下；默认左上 45°）。
   final Offset light;
 
-  /// 卡片：背后是背景色光，适中的折射 + 明显的色散边。
+  /// 内容卡片：通透耐看、文字清晰，边缘有细腻的 26 折射与 45° 镜面高光。
   static GlassOptics card(bool dark) => GlassOptics(
-        refraction: 24,
+        refraction: 16,
         bevel: 18,
-        dispersion: 3.4,
-        saturation: dark ? 1.85 : 1.65,
-        brightness: dark ? 1.04 : 1.02,
-        rim: dark ? 0.42 : 0.62,
-        line: dark ? 0.30 : 0.16,
-        glow: dark ? 0.22 : 0.34,
-        caustic: dark ? 0.30 : 0.26,
-        contrast: dark ? -0.25 : 0.25,
+        depth: 0.16,
+        dispersion: 0.42,
+        saturation: dark ? 1.56 : 1.48,
+        brightness: dark ? 1.03 : 1.01,
+        rim: dark ? 0.46 : 0.72,
+        line: dark ? 0.18 : 0.08,
+        glow: dark ? 0.16 : 0.24,
       );
 
-  /// 主卡：比普通卡片更深一档的斜面与棱镜反光。
+  /// 顶部主卡（设备信息）：更立体的光学斜面与更明显的极光折射。
   static GlassOptics hero(bool dark) => GlassOptics(
-        refraction: 32,
-        bevel: 24,
-        dispersion: 4.6,
-        saturation: dark ? 2.0 : 1.75,
-        brightness: dark ? 1.05 : 1.02,
-        rim: dark ? 0.48 : 0.66,
-        line: dark ? 0.32 : 0.18,
-        glow: dark ? 0.26 : 0.38,
-        caustic: dark ? 0.38 : 0.32,
-        contrast: dark ? -0.20 : 0.22,
-      );
-
-  /// 胶囊 / 顶栏：更透、更弯，接近 FlClash 的 pill。
-  static GlassOptics pill(bool dark) => GlassOptics(
-        refraction: 32,
+        refraction: 22,
         bevel: 22,
-        dispersion: 4.8,
-        saturation: dark ? 2.15 : 1.95,
-        brightness: dark ? 1.06 : 1.03,
-        rim: dark ? 0.50 : 0.70,
-        line: dark ? 0.34 : 0.18,
-        glow: dark ? 0.26 : 0.38,
-        caustic: dark ? 0.42 : 0.36,
-        contrast: dark ? -0.35 : 0.35,
+        depth: 0.22,
+        dispersion: 0.58,
+        saturation: dark ? 1.62 : 1.52,
+        brightness: dark ? 1.04 : 1.02,
+        rim: dark ? 0.52 : 0.78,
+        line: dark ? 0.18 : 0.09,
+        glow: dark ? 0.20 : 0.28,
       );
 
-  /// 凸起浮动透镜（底部胶囊指示块）：负折射把背景向外折，对齐 prism_ui `LiquidGlassStyle.lens`。
-  static GlassOptics lens(bool dark) => GlassOptics(
-        refraction: -5.5,
-        bevel: 7.0,
-        dispersion: 6.5,
-        saturation: dark ? 1.35 : 1.20,
-        brightness: dark ? 1.18 : 1.04,
-        rim: dark ? 0.46 : 0.68,
-        line: 0.36,
-        glow: 0.18,
-        endShade: 0.055,
-        caustic: dark ? 0.58 : 0.46,
-        contrast: 0,
+  /// 浮动导航胶囊 / 侧栏 / 顶栏卡片（对齐 AuraPlayer LiquidBottomTabs：24dp 斜面折射）。
+  static GlassOptics pill(bool dark) => GlassOptics(
+        refraction: 22,
+        bevel: 22,
+        depth: 0.24,
+        dispersion: 0.55,
+        saturation: dark ? 1.60 : 1.54,
+        brightness: dark ? 1.04 : 1.02,
+        rim: dark ? 0.56 : 0.84,
+        line: dark ? 0.16 : 0.08,
+        glow: dark ? 0.18 : 0.26,
       );
 
-  /// 只磨砂、不弯折（铺满的顶栏底）。
+  /// 底部胶囊浮动水滴透镜（静止轻盈、按压/拖动时明显凸起折射）。
+  static GlassOptics lens(bool dark, {double lift = 0.0}) => GlassOptics(
+        refraction: -(2.5 + 9.5 * lift),
+        bevel: 9.0 + 4.0 * lift,
+        depth: 0.35 * lift,
+        dispersion: 0.20 + 0.65 * lift,
+        saturation: dark ? 1.48 : 1.38,
+        brightness: dark ? (1.06 + 0.08 * lift) : (1.02 + 0.04 * lift),
+        rim: (dark ? 0.36 : 0.62) + 0.34 * lift,
+        line: dark ? 0.14 : 0.07,
+        glow: 0.14 + 0.14 * lift,
+      );
+
+  /// 只磨砂提艳、不弯折（全宽无圆角顶栏底）。
   static GlassOptics flat(bool dark) => GlassOptics(
         refraction: 0,
         bevel: 1,
+        depth: 0,
         dispersion: 0,
-        saturation: dark ? 1.8 : 1.6,
+        saturation: 1.50,
         brightness: dark ? 1.02 : 1.01,
         rim: 0,
         line: 0,
         glow: 0,
-        endShade: 0,
-        caustic: 0,
-        contrast: 0,
       );
 
   GlassOptics copyWith({
     double? refraction,
     double? bevel,
+    double? depth,
     double? dispersion,
     double? saturation,
     double? brightness,
     double? rim,
     double? line,
     double? glow,
-    double? endShade,
-    double? caustic,
-    double? contrast,
     Offset? light,
   }) =>
       GlassOptics(
         refraction: refraction ?? this.refraction,
         bevel: bevel ?? this.bevel,
+        depth: depth ?? this.depth,
         dispersion: dispersion ?? this.dispersion,
         saturation: saturation ?? this.saturation,
         brightness: brightness ?? this.brightness,
         rim: rim ?? this.rim,
         line: line ?? this.line,
         glow: glow ?? this.glow,
-        endShade: endShade ?? this.endShade,
-        caustic: caustic ?? this.caustic,
-        contrast: contrast ?? this.contrast,
         light: light ?? this.light,
       );
 
@@ -489,41 +488,31 @@ class GlassOptics {
       other is GlassOptics &&
       other.refraction == refraction &&
       other.bevel == bevel &&
+      other.depth == depth &&
       other.dispersion == dispersion &&
       other.saturation == saturation &&
       other.brightness == brightness &&
       other.rim == rim &&
       other.line == line &&
       other.glow == glow &&
-      other.endShade == endShade &&
-      other.caustic == caustic &&
-      other.contrast == contrast &&
       other.light == light;
 
   @override
   int get hashCode => Object.hash(
         refraction,
         bevel,
+        depth,
         dispersion,
         saturation,
         brightness,
         rim,
         line,
         glow,
-        endShade,
-        caustic,
-        contrast,
         light,
       );
 }
 
-/// 玻璃面板的画笔：从 [GlassTextures] 里取纹理，按自己的屏幕位置采样。
-///
-/// 面板自己在纹理里的位置由 [target] 在**绘制时**量（`localToGlobal`）——
-/// 滚动、切页、旋转都不需要重建 widget，也就不会闪。
-///
-/// 采样内容纹理时，背景纹理会垫在内容透明的地方下面一起折射：
-/// 胶囊里既能看到被弯折的卡片，也能看到被弯折的色光。
+/// Liquid Glass 26 面板画笔：从 [GlassTextures] 采样，按自身实时全局坐标折射。
 class GlassPanePainter extends CustomPainter {
   GlassPanePainter({
     required this.target,
@@ -535,35 +524,21 @@ class GlassPanePainter extends CustomPainter {
     required this.dark,
     required this.optics,
     required this.shaderProvider,
+    required Listenable repaint,
     this.positionHint,
     this.screenDpr,
-  }) : super(
-          repaint: source == GlassSourceKind.content
-              ? Listenable.merge([GlassTextures.content, GlassTextures.backdrop])
-              : GlassTextures.backdrop,
-        );
+  }) : super(repaint: repaint);
 
   final GlobalKey target;
   final GlassSourceKind source;
   final double radius;
-
-  /// 磨砂半径（dp）。0 表示完全清晰（纯折射）。
   final double frost;
-
-  /// 玻璃底色与它的不透明度（在着色器里染，镜面高光压在染色上面）。
   final Color tint;
   final double tintAlpha;
-
   final bool dark;
   final GlassOptics optics;
-
-  /// 由外部注入的 `FragmentShader`（加载失败时为 null → 走纯色回退）。
   final ui.FragmentShader? Function() shaderProvider;
-
-  /// 面板在父级中的实时偏移（拖动透镜时每帧触发重绘，避免滞后 1 帧）。
   final Offset? positionHint;
-
-  /// 屏幕设备像素比（仅用于 1px 轮廓暗线与边缘抗锯齿）；为空时退回纹理 dpr。
   final double? screenDpr;
 
   @override
@@ -571,21 +546,19 @@ class GlassPanePainter extends CustomPainter {
     if (size.isEmpty) return;
     final primary = GlassTextures.of(source).value;
     final back = GlassTextures.backdrop.value;
-    // 内容纹理还没截到时，退到背景纹理上（总比纯色好）。
     final texture = primary ?? back;
     final shader = shaderProvider();
 
-    // —— 纹理还没准备好：纯色回退，绝不留白洞，也绝不闪 ——
     if (texture == null || shader == null) {
       _paintFallback(canvas, size);
       return;
     }
 
-    // findRenderObject() 返回的是 RenderObject，而 localToGlobal 在 RenderBox 上
-    // —— 必须先收窄，否则编译不过（CI 就是这么挂的）。
     final object = target.currentContext?.findRenderObject();
     final global =
-        object is RenderBox ? object.localToGlobal(Offset.zero) : Offset.zero;
+        object is RenderBox && object.hasSize && object.attached
+            ? object.localToGlobal(Offset.zero)
+            : Offset.zero;
     final origin = global - texture.bounds.topLeft;
     final hasBack = back != null && !identical(back, texture);
     final under = hasBack ? back : texture;
@@ -594,46 +567,44 @@ class GlassPanePainter extends CustomPainter {
     var index = 0;
     void put(double v) => shader.setFloat(index++, v);
 
-    // 顺序必须和 shaders/glass_pane.frag 的 uniform 声明一致（36 floats + 2 samplers）。
-    put(size.width); // uSize
+    // 顺序必须和 shaders/glass_pane.frag 完全一致（34 floats + 2 samplers）。
+    put(size.width); // uSize (0..1)
     put(size.height);
-    put(texture.pixelWidth); // uTexSize
+    put(texture.pixelWidth); // uTexSize (2..3)
     put(texture.pixelHeight);
-    put(origin.dx); // uOrigin
+    put(origin.dx); // uOrigin (4..5)
     put(origin.dy);
-    put(texture.dpr); // uDpr
-    put(under.pixelWidth); // uBackSize
+    put(texture.dpr); // uDpr (6)
+    put(under.pixelWidth); // uBackSize (7..8)
     put(under.pixelHeight);
-    put(backOrigin.dx); // uBackOrigin
+    put(backOrigin.dx); // uBackOrigin (9..10)
     put(backOrigin.dy);
-    put(under.dpr); // uBackDpr
-    put(hasBack ? 1.0 : 0.0); // uHasBack
-    put(radius); // uCorners
+    put(under.dpr); // uBackDpr (11)
+    put(hasBack ? 1.0 : 0.0); // uHasBack (12)
+    put(radius); // uCorners (13..16)
     put(radius);
     put(radius);
     put(radius);
-    put(optics.bevel); // uBevel
-    put(optics.refraction); // uRefraction
-    put(optics.dispersion); // uDispersion
-    put(frost); // uFrost
-    put(optics.rim); // uRim
-    put(optics.line); // uLine
-    put(optics.saturation); // uSaturation
-    put(optics.brightness); // uBrightness
-    put(tint.r); // uTint
+    put(optics.bevel); // uBevel (17)
+    put(optics.refraction); // uRefraction (18)
+    put(optics.depth); // uDepth (19)
+    put(optics.dispersion); // uDispersion (20)
+    put(frost); // uFrost (21)
+    put(optics.rim); // uRim (22)
+    put(optics.line); // uLine (23)
+    put(optics.saturation); // uSaturation (24)
+    put(optics.brightness); // uBrightness (25)
+    put(tint.r); // uTint (26..29)
     put(tint.g);
     put(tint.b);
     put(tintAlpha.clamp(0.0, 1.0).toDouble());
     final light = optics.light.distance == 0
-        ? const Offset(0, -1)
+        ? const Offset(-0.7071, -0.7071)
         : optics.light / optics.light.distance;
-    put(light.dx); // uLight
+    put(light.dx); // uLight (30..31)
     put(light.dy);
-    put(optics.glow); // uGlow
-    put(optics.endShade); // uEndShade
-    put(optics.caustic); // uCaustic
-    put(optics.contrast); // uContrast
-    put(screenDpr ?? texture.dpr); // uScreenDpr
+    put(optics.glow); // uGlow (32)
+    put(screenDpr ?? texture.dpr); // uScreenDpr (33)
 
     shader.setImageSampler(0, texture.image);
     shader.setImageSampler(1, under.image);
@@ -643,8 +614,7 @@ class GlassPanePainter extends CustomPainter {
   void _paintFallback(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
     final rrect = RRect.fromRectAndRadius(rect, Radius.circular(radius));
-    // 没有着色器时染色要更厚一点：背后没有被提亮的色光，太薄会显脏。
-    final a = (tintAlpha + 0.14).clamp(0.0, 0.92).toDouble();
+    final a = (tintAlpha + 0.26).clamp(0.0, 0.92).toDouble();
     canvas.drawRRect(
       rrect,
       Paint()
@@ -671,36 +641,4 @@ class GlassPanePainter extends CustomPainter {
       oldDelegate.optics != optics ||
       oldDelegate.positionHint != positionHint ||
       oldDelegate.screenDpr != screenDpr;
-}
-
-
-/// 让面板在自己**移动**时也重画。
-///
-/// 为什么需要：滚动列表时，卡片本身不会 rebuild，`CustomPaint` 也就不会重画；
-/// 但着色器用的 `uOrigin`（面板在纹理里的位置）变了。不重画的话，
-/// 折射花纹会「粘」在原地，跟着内容走的时候看起来像贴纸。
-///
-/// 做法很轻：绘制时比较一下全局位置，变了就在帧末 `markNeedsPaint()` 一次。
-class GlassPaneMotionRepaint extends SingleChildRenderObjectWidget {
-  const GlassPaneMotionRepaint({super.key, required Widget super.child});
-
-  @override
-  RenderObject createRenderObject(BuildContext context) =>
-      _RenderGlassPaneMotionRepaint();
-}
-
-class _RenderGlassPaneMotionRepaint extends RenderProxyBox {
-  Offset? _last;
-
-  @override
-  void paint(PaintingContext context, Offset offset) {
-    super.paint(context, offset);
-    final at = localToGlobal(Offset.zero);
-    if (_last == at) return;
-    _last = at;
-    // 这一帧用的是新位置，但着色器的 uniform 是上一帧写的 —— 下一帧补一次。
-    SchedulerBinding.instance.addPostFrameCallback((_) {
-      if (attached) markNeedsPaint();
-    });
-  }
 }

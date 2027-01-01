@@ -34,12 +34,14 @@ class SectionCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment:
+                subtitle == null ? CrossAxisAlignment.center : CrossAxisAlignment.start,
             children: [
               if (icon != null) ...[
                 Container(
                   width: 30,
                   height: 30,
+                  alignment: Alignment.center,
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topLeft,
@@ -62,9 +64,12 @@ class SectionCard extends StatelessWidget {
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     Padding(
-                      padding: EdgeInsets.only(top: icon != null ? 4 : 0),
+                      padding: EdgeInsets.only(
+                        top: icon != null && subtitle != null ? 2 : 0,
+                      ),
                       child: Text(title, style: theme.textTheme.titleMedium),
                     ),
                     if (subtitle != null) ...[
@@ -351,47 +356,58 @@ class OptionTile extends StatelessWidget {
                   horizontal: compact ? 4 : 8,
                   vertical: compact ? 10 : 12,
                 ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (icon != null)
-                      AnimatedContainer(
-                        duration: const Duration(milliseconds: 190),
-                        width: compact ? 30 : 34,
-                        height: compact ? 30 : 34,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: active
-                              ? FitColors.accent.withValues(alpha: 0.16)
-                              : Colors.transparent,
+                child: SizedBox(
+                  width: double.infinity,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      if (icon != null)
+                        AnimatedContainer(
+                          duration: const Duration(milliseconds: 190),
+                          width: compact ? 32 : 36,
+                          height: compact ? 32 : 36,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: active
+                                ? FitColors.accent.withValues(alpha: 0.16)
+                                : Colors.transparent,
+                          ),
+                          child: Icon(
+                            icon,
+                            size: compact ? 18 : 20,
+                            color: iconColor,
+                          ),
                         ),
-                        child: Icon(icon, size: compact ? 18 : 20, color: iconColor),
-                      ),
-                    if (icon != null) const SizedBox(height: 6),
-                    Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        fontSize: compact ? 10.5 : 11.5,
-                        fontWeight: active ? FontWeight.w700 : FontWeight.w600,
-                        color: active ? theme.colorScheme.onSurface : muted,
-                      ),
-                    ),
-                    if (sublabel != null) ...[
-                      const SizedBox(height: 2),
+                      if (icon != null) const SizedBox(height: 6),
                       Text(
-                        sublabel!,
+                        label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          fontSize: 9.5,
-                          color: theme.colorScheme.onSurface.withValues(alpha: 0.42),
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          fontSize: compact ? 10.5 : 11.5,
+                          fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+                          color: active ? theme.colorScheme.onSurface : muted,
                         ),
                       ),
+                      if (sublabel != null) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          sublabel!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            fontSize: 9.5,
+                            color: theme.colorScheme.onSurface.withValues(alpha: 0.42),
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -518,6 +534,7 @@ class _CollapsibleSectionState extends State<CollapsibleSection> {
                     Container(
                       width: 30,
                       height: 30,
+                      alignment: Alignment.center,
                       decoration: BoxDecoration(
                         color: theme.colorScheme.onSurface.withValues(alpha: 0.06),
                         borderRadius: BorderRadius.circular(10),
@@ -915,7 +932,7 @@ class _HeadphonesPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round
       ..color = color;
 
-    final bandCenter = Offset(size.width / 2, size.height * 0.60);
+    final bandCenter = Offset(size.width / 2, size.height * 0.545);
     final bandRect = Rect.fromCircle(center: bandCenter, radius: size.width * 0.29);
     canvas.drawArc(bandRect, math.pi * 1.13, math.pi * 0.74, false, stroke);
 
@@ -924,7 +941,7 @@ class _HeadphonesPainter extends CustomPainter {
     final left = RRect.fromRectAndRadius(
       Rect.fromLTWH(
         size.width * 0.185,
-        size.height * 0.56,
+        size.height * 0.505,
         cupWidth,
         cupHeight,
       ),

@@ -1,0 +1,135 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.9.0; leave empty to use pubspec.yaml version)'
+        required: false
+        default: ''
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Determine release tag and version
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            tag="${{ github.ref_name }}"
+          elif [ -n "${{ inputs.tag }}" ]; then
+            tag="${{ inputs.tag }}"
+          else
+            ver="$(grep -E '^version:' pubspec.yaml | head -1 | sed -E 's/^version:[[:space:]]*([^+[:space:]]+).*/\1/')"
+            tag="v${ver}"
+          fi
+          version="${tag#v}"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release tag=${tag}, version=${version}"
+
+  tests:
+    name: Unit & UI tests
+    uses: ./.github/workflows/tests.yml
+
+  android:
+    name: Android APK (arm64-v8a)
+    needs: [prepare]
+    uses: ./.github/workflows/android.yml
+    with:
+      version_tag: ${{ needs.prepare.outputs.tag }}
+
+  windows:
+    name: Windows EXE (x64)
+    needs: [prepare]
+    uses: ./.github/workflows/windows.yml
+    with:
+      version_tag: ${{ needs.prepare.outputs.tag }}
+
+  publish:
+    name: Publish GitHub Release
+    needs: [prepare, tests, android, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download Android APK
+        uses: actions/download-artifact@v4
+        with:
+          name: edifier-fit-control-apk-arm64-v8a
+          path: release-assets
+
+      - name: Download Windows ZIP
+        uses: actions/download-artifact@v4
+        with:
+          name: edifier-fit-control-windows-x64
+          path: release-assets
+
+      - name: Extract release notes from CHANGELOG.md
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+
+          ver = os.environ["RELEASE_VERSION"]
+          tag = os.environ["RELEASE_TAG"]
+          text = open("CHANGELOG.md", encoding="utf-8").read()
+          pattern = re.compile(
+              r"^##\s+v?" + re.escape(ver) + r"(?:\b|\s|—|-).*$",
+              re.MULTILINE,
+          )
+          match = pattern.search(text)
+          if match:
+              start = match.start()
+              next_header = re.search(r"^##\s+", text[match.end():], re.MULTILINE)
+              end = match.end() + next_header.start() if next_header else len(text)
+              section = text[start:end].strip()
+          else:
+              section = f"## {tag}\n\nAutomated release for {tag}."
+
+          with open("release_notes.md", "w", encoding="utf-8") as f:
+              f.write(section + "\n")
+          print(section)
+          PY
+
+      - name: Publish or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          ls -lh release-assets/
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TAG" --notes-file release_notes.md
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "$TAG" \
+              --notes-file release_notes.md \
+              --target "$TARGET_SHA"
+          fi

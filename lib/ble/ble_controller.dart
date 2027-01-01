@@ -80,6 +80,8 @@ class BleController {
 
   bool _scanning = false;
   bool showAll = false;
+  Timer? _scanEmitTimer;
+  bool _scanEmitPending = false;
 
   /// 最近一次连接时发现到的全部服务与特征，排障用。
   List<String> lastGattDump = const <String>[];
@@ -159,24 +161,47 @@ class BleController {
     return null;
   }
 
+  void _emitDevicesThrottled({bool immediate = false}) {
+    if (_scanOut.isClosed) return;
+    if (immediate) {
+      _scanEmitTimer?.cancel();
+      _scanEmitTimer = null;
+      _scanEmitPending = false;
+      _scanOut.add(devices);
+      return;
+    }
+    if (_scanEmitTimer == null) {
+      // 首次发现立刻推送，随后 150ms 合并批量广播，避免高密度 BLE 环境下每秒几十次 UI 重建。
+      _scanOut.add(devices);
+      _scanEmitTimer = Timer(const Duration(milliseconds: 150), () {
+        _scanEmitTimer = null;
+        if (_scanEmitPending && !_scanOut.isClosed) {
+          _scanEmitPending = false;
+          _scanOut.add(devices);
+        }
+      });
+    } else {
+      _scanEmitPending = true;
+    }
+  }
+
   void _installListeners() {
     UniversalBle.onScanResult = (device) {
       final services = device.services;
       final like = looksLikeEdifierName(device.name) ||
           services.any(isEdifierService) ||
           services.any((s) => s.toLowerCase() == '00003800-0000-1000-8000-00805f9b34fb');
-      // 一律收下：Windows 的广播里经常没有名字（名字在另一条 GAP 记录里），
-      // 以前在这里就按「像不像漫步者」筛掉，结果耳机明明在广播、列表却是空的。
-      // 过滤改由界面上的「只看漫步者」开关做，原始列表保留下来还能排障。
+      final isMine = isMyHeadset(device);
+      final isNew = !_devices.containsKey(device.deviceId);
       _devices[device.deviceId] = DiscoveredDevice(
         id: device.deviceId,
         name: device.name,
         rssi: device.rssi ?? -127,
         services: services,
         looksLikeEdifier: like,
-        mine: isMyHeadset(device),
+        mine: isMine,
       );
-      if (!_scanOut.isClosed) _scanOut.add(devices);
+      _emitDevicesThrottled(immediate: isMine && isNew);
     };
     UniversalBle.onConnectionChange = (change) {
       if (!change.isConnected && !_disconnects.isClosed) {
@@ -195,6 +220,23 @@ class BleController {
     } catch (_) {
       return AvailabilityState.unknown;
     }
+  }
+
+  /// 静默检查当前是否具备自动重连条件（不弹窗索要权限，避免冷启动阻塞或 Android 12+ 异常）。
+  Future<bool> canAutoReconnect() async {
+    try {
+      final permitted = await UniversalBle.hasPermissions();
+      if (!permitted) return false;
+    } catch (_) {
+      // 部分桌面后端可能不支持 hasPermissions 查询：放行交给可用性检查。
+    }
+    final state = await availability();
+    if (state == AvailabilityState.poweredOff ||
+        state == AvailabilityState.unauthorized ||
+        state == AvailabilityState.unsupported) {
+      return false;
+    }
+    return true;
   }
 
   /// 申请权限（Android 12+ 必需），并检查蓝牙状态。
@@ -222,21 +264,24 @@ class BleController {
     _devices.clear();
     _installListeners();
     _scanning = true;
-    // 不做服务过滤：部分固件把 Edifier 服务放在 service data 里，
-    // 硬过滤会直接把设备筛掉。改为在 Dart 侧匹配。
     try {
       await UniversalBle.startScan(skipDuplicates: false);
     } catch (_) {
-      // 起不来就复位，否则界面会永远停在「扫描中」且只能手动点停止。
       _scanning = false;
       rethrow;
     }
-    if (!_scanOut.isClosed) _scanOut.add(devices);
+    _emitDevicesThrottled(immediate: true);
   }
 
   Future<void> stopScan() async {
     if (!_scanning) return;
     _scanning = false;
+    _scanEmitTimer?.cancel();
+    _scanEmitTimer = null;
+    if (_scanEmitPending && !_scanOut.isClosed) {
+      _scanEmitPending = false;
+      _scanOut.add(devices);
+    }
     try {
       await UniversalBle.stopScan();
     } catch (_) {}
@@ -246,7 +291,7 @@ class BleController {
 
   /// 短扫一次再停：Windows 的 `FromBluetoothAddressAsync` 只认它「见过」的地址，
   /// 扫一下等于告诉系统「这台正在广播」，之后再按地址连成功率会高很多。
-  Future<void> warmUp({Duration duration = const Duration(seconds: 4)}) async {
+  Future<void> warmUp({Duration duration = const Duration(seconds: 3)}) async {
     try {
       await startScan();
       await Future<void>.delayed(duration);
@@ -334,12 +379,14 @@ class BleController {
   Future<List<EdifierGatt>> connectCandidates(
     String deviceId, {
     Duration timeout = const Duration(seconds: 12),
+    int maxAttempts = 3,
   }) async {
     await stopScan();
     Object? lastError;
     var paired = false;
+    final totalAttempts = maxAttempts < 1 ? 1 : maxAttempts;
 
-    for (var attempt = 1; attempt <= 3; attempt++) {
+    for (var attempt = 1; attempt <= totalAttempts; attempt++) {
       try {
         // 开连之前先看一眼系统里的状态：上一个进程如果不是干净退出的，
         // Windows 会留一个半开的连接，新的 connect 会一直卡到超时
@@ -352,7 +399,7 @@ class BleController {
             try {
               await UniversalBle.disconnect(deviceId);
             } catch (_) {}
-            await Future<void>.delayed(const Duration(milliseconds: 500));
+            await Future<void>.delayed(const Duration(milliseconds: 450));
           }
         } else {
           // 失败后把可能留下的半开连接收干净，等一会儿再重来。
@@ -370,9 +417,13 @@ class BleController {
           await pair(deviceId);
           // 系统配对完成后链路要几百毫秒才稳定，太急会又拿到 AccessDenied。
           await Future<void>.delayed(const Duration(milliseconds: 700));
+          if (attempt == totalAttempts) {
+            // 配对成功后至少再给一次重试机会。
+            return await _connectOnce(deviceId, timeout);
+          }
           continue;
         }
-        if (!_isRetriable(error) || attempt == 3) rethrow;
+        if (!_isRetriable(error) || attempt == totalAttempts) rethrow;
       }
     }
     throw lastError ?? StateError('connect failed');
@@ -584,6 +635,8 @@ class BleController {
 
   /// 清理全局回调并关闭事件流。
   void dispose() {
+    _scanEmitTimer?.cancel();
+    _scanEmitTimer = null;
     UniversalBle.onScanResult = null;
     UniversalBle.onConnectionChange = null;
     if (!_scanOut.isClosed) _scanOut.close();
@@ -656,9 +709,8 @@ class UniversalBleLink implements EdifierLink {
       gatt.notifyService,
       gatt.notify,
     );
-    // CCCD 写完到耳机真正开始推送还有几十毫秒；立刻发第一条命令偶尔会被丢掉，
-    // 表现就是「电池查询无应答」。留一点余量，代价可以忽略。
-    await Future<void>.delayed(const Duration(milliseconds: 250));
+    // CCCD 写完到耳机真正开始推送需要短暂窗口；150ms 足以稳定并缩短首连耗时。
+    await Future<void>.delayed(const Duration(milliseconds: 150));
   }
 
   Future<void> unsubscribe() async {

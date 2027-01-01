@@ -431,6 +431,7 @@ class _DeviceTile extends StatelessWidget {
               Container(
                 width: 44,
                 height: 44,
+                alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: device.looksLikeEdifier
                       ? FitColors.accent.withValues(alpha: 0.12)

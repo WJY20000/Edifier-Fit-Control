@@ -21,7 +21,7 @@ class DevicePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (session.phase == SessionPhase.connecting && !session.connected) {
-      return const _ConnectingView();
+      return _ConnectingView(session: session, onGoScan: onGoScan);
     }
     if (!session.connected) {
       return _EmptyState(session: session, onGoScan: onGoScan);
@@ -116,20 +116,102 @@ class DevicePage extends StatelessWidget {
   }
 }
 
-/// 连接中的骨架屏：比空白页更能说明「正在发生什么」。
+/// 连接中的状态页：展示正在连接的设备与快捷操作（可随时去扫描或取消），
+/// 避免自动重连时用户只对着三块无交互的灰盒子干等。
 class _ConnectingView extends StatelessWidget {
-  const _ConnectingView();
+  const _ConnectingView({required this.session, required this.onGoScan});
+
+  final Session session;
+  final VoidCallback onGoScan;
 
   @override
   Widget build(BuildContext context) {
+    final l10n = session.l10n;
+    final theme = Theme.of(context);
+    final dark = FitTheme.isDark(context);
+    final label = session.deviceName?.isNotEmpty == true
+        ? session.deviceName!
+        : (session.targetMac ?? kMyHeadsetName);
+
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 128),
-      children: const [
-        SkeletonBox(height: 150, radius: FitRadius.hero),
-        SizedBox(height: 16),
-        SkeletonBox(height: 190, radius: FitRadius.card),
-        SizedBox(height: 16),
-        SkeletonBox(height: 150, radius: FitRadius.card),
+      children: [
+        GlassSurface(
+          radius: FitRadius.hero,
+          blur: GlassBlur.hero,
+          optics: GlassOptics.hero(dark),
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: FitColors.accent.withValues(alpha: 0.16),
+                      border: Border.all(
+                        color: FitColors.accent.withValues(alpha: 0.30),
+                      ),
+                    ),
+                    child: SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.2,
+                        color: FitTheme.accentOf(context),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          l10n.t('status.connecting'),
+                          style: theme.textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurface.withValues(alpha: 0.58),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: onGoScan,
+                    icon: const Icon(Icons.bluetooth_searching_rounded, size: 17),
+                    label: Text(l10n.t('device.goScan')),
+                  ),
+                  TextButton(
+                    onPressed: session.cancelConnect,
+                    child: Text(l10n.t('common.cancel')),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        const SkeletonBox(height: 160, radius: FitRadius.card),
+        const SizedBox(height: 16),
+        const SkeletonBox(height: 130, radius: FitRadius.card),
       ],
     );
   }
@@ -302,19 +384,19 @@ class _Hero extends StatelessWidget {
       radius: FitRadius.hero,
       blur: GlassBlur.hero,
       optics: GlassOptics.hero(dark),
-      tint: dark ? const Color(0xFF152230) : Colors.white,
-      tintAlpha: dark ? 0.42 : 0.46,
+      tint: dark ? const Color(0xFF141D2A) : const Color(0xFFFAFAFC),
+      tintAlpha: dark ? 0.44 : 0.50,
       gradient: LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         colors: dark
             ? [
-                const Color(0xFF1B2C3A).withValues(alpha: 0.42),
-                const Color(0xFF0F161C).withValues(alpha: 0.24),
+                const Color(0xFF1C2C3E).withValues(alpha: 0.34),
+                const Color(0xFF101722).withValues(alpha: 0.20),
               ]
             : [
-                Colors.white.withValues(alpha: 0.48),
-                const Color(0xFFEDF2F8).withValues(alpha: 0.28),
+                Colors.white.withValues(alpha: 0.50),
+                const Color(0xFFEDF3FA).withValues(alpha: 0.26),
               ],
       ),
       padding: const EdgeInsets.fromLTRB(20, 20, 18, 20),
@@ -333,7 +415,7 @@ class _Hero extends StatelessWidget {
                   shape: BoxShape.circle,
                   gradient: RadialGradient(
                     colors: [
-                      FitColors.accent.withValues(alpha: dark ? 0.26 : 0.14),
+                      FitColors.accent.withValues(alpha: dark ? 0.24 : 0.13),
                       FitColors.accent.withValues(alpha: 0),
                     ],
                   ),
@@ -341,7 +423,7 @@ class _Hero extends StatelessWidget {
               ),
             ),
           ),
-          // 左下角对称一团冷调青紫柔光，和右上品牌蓝形成棱镜色调。
+          // 左下角对称一团冷调青紫柔光，和右上品牌蓝形成柔和光场。
           Positioned(
             left: -50,
             bottom: -70,
@@ -353,8 +435,8 @@ class _Hero extends StatelessWidget {
                   shape: BoxShape.circle,
                   gradient: RadialGradient(
                     colors: [
-                      FitColors.auroraViolet.withValues(alpha: dark ? 0.18 : 0.09),
-                      FitColors.auroraCyan.withValues(alpha: dark ? 0.08 : 0.05),
+                      FitColors.auroraViolet.withValues(alpha: dark ? 0.16 : 0.08),
+                      FitColors.auroraCyan.withValues(alpha: dark ? 0.08 : 0.04),
                       Colors.transparent,
                     ],
                     stops: const [0.0, 0.48, 1.0],
@@ -557,6 +639,7 @@ class _NoiseCard extends StatelessWidget {
                 duration: const Duration(milliseconds: 220),
                 width: 46,
                 height: 46,
+                alignment: Alignment.center,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   gradient: current == null

@@ -3,9 +3,15 @@ name: Android APK (arm64-v8a)
 on:
   push:
     branches: ['**']
-    tags: ['v*']
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      version_tag:
+        description: 'Optional release tag used in artifact filename'
+        required: false
+        type: string
+        default: ''
 
 concurrency:
   group: android-${{ github.ref }}
@@ -304,8 +310,9 @@ jobs:
       - name: Rename artifact
         run: |
           mkdir -p dist
+          label="${{ inputs.version_tag || github.run_number }}"
           cp build/app/outputs/flutter-apk/app-release.apk \
-             dist/EdifierFitControl-${{ github.run_number }}-arm64-v8a.apk
+             "dist/EdifierFitControl-${label}-arm64-v8a.apk"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

@@ -87,6 +87,10 @@ class FitTheme {
     );
   }
 
+  /// 缓存完整 ThemeData，避免每次状态通知重建 MaterialApp 时重复计算 ColorScheme.fromSeed。
+  static final ThemeData light = build(Brightness.light);
+  static final ThemeData dark = build(Brightness.dark);
+
   static ThemeData build(Brightness brightness) {
     final dark = brightness == Brightness.dark;
     final colors = _scheme(brightness);

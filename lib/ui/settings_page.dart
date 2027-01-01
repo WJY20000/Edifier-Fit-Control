@@ -34,27 +34,48 @@ class SettingsPage extends StatelessWidget {
         SectionCard(
           title: l10n.t('settings.theme'),
           icon: Icons.palette_outlined,
-          child: SegmentedButton<String>(
-            showSelectedIcon: false,
-            segments: [
-              ButtonSegment(
-                value: 'system',
-                label: Text(l10n.t('settings.themeSystem')),
-                icon: const Icon(Icons.brightness_auto_rounded, size: 15),
+          child: SizedBox(
+            width: double.infinity,
+            child: SegmentedButton<String>(
+              showSelectedIcon: false,
+              style: const ButtonStyle(
+                visualDensity: VisualDensity.compact,
+                padding: WidgetStatePropertyAll(
+                  EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                ),
               ),
-              ButtonSegment(
-                value: 'dark',
-                label: Text(l10n.t('settings.themeDark')),
-                icon: const Icon(Icons.dark_mode_rounded, size: 15),
-              ),
-              ButtonSegment(
-                value: 'light',
-                label: Text(l10n.t('settings.themeLight')),
-                icon: const Icon(Icons.light_mode_rounded, size: 15),
-              ),
-            ],
-            selected: {session.themeMode},
-            onSelectionChanged: (value) => session.setThemeMode(value.first),
+              segments: [
+                ButtonSegment(
+                  value: 'system',
+                  label: Text(
+                    l10n.t('settings.themeSystem'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  icon: const Icon(Icons.brightness_auto_rounded, size: 15),
+                ),
+                ButtonSegment(
+                  value: 'dark',
+                  label: Text(
+                    l10n.t('settings.themeDark'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  icon: const Icon(Icons.dark_mode_rounded, size: 15),
+                ),
+                ButtonSegment(
+                  value: 'light',
+                  label: Text(
+                    l10n.t('settings.themeLight'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  icon: const Icon(Icons.light_mode_rounded, size: 15),
+                ),
+              ],
+              selected: {session.themeMode},
+              onSelectionChanged: (value) => session.setThemeMode(value.first),
+            ),
           ),
         ),
         const SizedBox(height: 14),
@@ -75,14 +96,17 @@ class SettingsPage extends StatelessWidget {
         SectionCard(
           title: l10n.t('settings.language'),
           icon: Icons.translate_rounded,
-          child: SegmentedButton<String>(
-            showSelectedIcon: false,
-            segments: const [
-              ButtonSegment(value: 'zh', label: Text('中文')),
-              ButtonSegment(value: 'en', label: Text('English')),
-            ],
-            selected: {session.locale},
-            onSelectionChanged: (value) => session.setLocale(value.first),
+          child: SizedBox(
+            width: double.infinity,
+            child: SegmentedButton<String>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: 'zh', label: Text('中文')),
+                ButtonSegment(value: 'en', label: Text('English')),
+              ],
+              selected: {session.locale},
+              onSelectionChanged: (value) => session.setLocale(value.first),
+            ),
           ),
         ),
         const SizedBox(height: 14),
@@ -95,11 +119,15 @@ class SettingsPage extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  Text(
-                    kMyHeadsetName,
-                    style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700),
+                  Expanded(
+                    child: Text(
+                      kMyHeadsetName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700),
+                    ),
                   ),
-                  const Spacer(),
+                  const SizedBox(width: 8),
                   StatusChip(
                     label: l10n.t('settings.singleModel'),
                     color: FitColors.success,
@@ -189,11 +217,15 @@ class SettingsPage extends StatelessWidget {
               const SizedBox(height: 14),
               Row(
                 children: [
-                  Text(
-                    '${l10n.t('settings.version')} $kAppVersion',
-                    style: theme.textTheme.labelMedium?.copyWith(color: muted),
+                  Expanded(
+                    child: Text(
+                      '${l10n.t('settings.version')} $kAppVersion',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelMedium?.copyWith(color: muted),
+                    ),
                   ),
-                  const Spacer(),
+                  const SizedBox(width: 8),
                   StatusChip(
                     label: l10n.t('settings.protocol'),
                     color: FitTheme.accentOf(context),
@@ -242,6 +274,7 @@ class _Avatar extends StatelessWidget {
     final fallback = Container(
       width: _size,
       height: _size,
+      alignment: Alignment.center,
       decoration: const BoxDecoration(
         shape: BoxShape.circle,
         gradient: LinearGradient(
@@ -295,10 +328,31 @@ class _TargetMacEditor extends StatefulWidget {
 class _TargetMacEditorState extends State<_TargetMacEditor> {
   late final TextEditingController _controller =
       TextEditingController(text: widget.session.targetMac ?? '');
+  final FocusNode _focusNode = FocusNode();
   bool _busy = false;
+  String? _syncedMac;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncedMac = widget.session.targetMac;
+  }
+
+  @override
+  void didUpdateWidget(_TargetMacEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final latest = widget.session.targetMac;
+    if (latest != _syncedMac) {
+      _syncedMac = latest;
+      if (!_focusNode.hasFocus) {
+        _controller.text = latest ?? '';
+      }
+    }
+  }
 
   @override
   void dispose() {
+    _focusNode.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -342,6 +396,7 @@ class _TargetMacEditorState extends State<_TargetMacEditor> {
       children: [
         TextField(
           controller: _controller,
+          focusNode: _focusNode,
           textCapitalization: TextCapitalization.characters,
           decoration: InputDecoration(
             labelText: l10n.t('settings.macLabel'),

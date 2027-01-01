@@ -266,7 +266,8 @@ class _LabPageState extends State<LabPage> {
             16,
             6,
             16,
-            12 + MediaQuery.paddingOf(context).bottom,
+            (MediaQuery.sizeOf(context).width < 840 ? 92.0 : 12.0) +
+                MediaQuery.viewPaddingOf(context).bottom,
           ),
           child: Row(
             children: [

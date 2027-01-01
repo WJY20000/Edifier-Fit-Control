@@ -5,6 +5,7 @@ on:
     branches: ['**']
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 concurrency:
   group: tests-${{ github.ref }}
@@ -15,7 +16,7 @@ permissions:
 
 jobs:
   test:
-    name: Protocol tests
+    name: Protocol & UI tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -30,9 +31,11 @@ jobs:
           channel: stable
           cache: true
 
-      # 只跑协议层的单元测试，不需要 android/ 目录。
       - name: Resolve dependencies
         run: flutter pub get
+
+      - name: Static analysis
+        run: flutter analyze
 
       # 失败时把「哪个测试挂了 + 第一段异常」以注解形式发出来：
       # GitHub 的 job 日志托管在 Azure，外部工具经常抓不到，

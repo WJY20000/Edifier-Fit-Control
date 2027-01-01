@@ -1,5 +1,61 @@
 # 更新记录
 
+## 0.9.0 — 2027-01-01
+
+### 中文更新说明
+
+#### 视觉重构：Liquid Glass 26 光学玻璃体系
+- **全新 Liquid Glass 26 着色器**：参考 AuraPlayer（Liquid Glass 26 / Kyant0 Backdrop）光学模型重写 `shaders/glass_pane.frag` 与 `shaders/dock_lens.frag`，引入 `1.5×` 扩展圆角梯度法线、`circleMap` 凹面棱镜折射、四角渐变光学色散、鲜活度提亮（vibrancy）以及 45° 双瓣镜面高光描边，移除廉价全周彩虹霓虹边。
+- **明暗双主题通透度与可读性校准**：优化底部胶囊导航栏（`GlassBlur.bar = 8`）、卡片与主视觉头图的磨砂/染色比例及着色器兜底样式，确保滚动到密集控件上方时文字与图标依然清晰易读。
+- **修复悬浮胶囊拖拽物理与视觉反馈**：修复向左滑动时透镜被反向压缩的不对称形变问题（改为按速度绝对值对称拉伸），补全 `onHorizontalDragCancel` 手势取消恢复与边界钳位，拖拽时实时高亮透镜下方目标项。
+
+#### 显存与性能深度优化
+- **空闲 0% GPU/显存抖动**：移除 `GlassBackdrop` 后台常驻 200ms（5 FPS）无限动画循环，静止时不再持续触发背景与内容区同步截图和整屏玻璃重绘。
+- **背景显存占用降低 >95%**：`GlassCapture` 新增 `maxTextureDimension` 分辨率上限（背景离屏纹理封顶 320px，4K 屏幕下从 ~8MB/张降至 ~230KB）；内容区截图像素比封顶 `1.25x`，底部透镜采集缩放改为动态 `1.5x–2.5x` 并合并为单防抖定时器。
+- **片元着色器提速 4–8×**：`glass_pane.frag` 从最高 96 次纹理采样/像素精简为 9-tap Vogel 磨砂 + 4-tap 边角色散采样；无折射/磨砂需求的列表项（如扫描页）按需跳过着色器实例分配。
+- **消除高频无效重建**：静态缓存 `FitTheme.light` / `FitTheme.dark`，隔离 `FitApp` 监听范围（仅在主题/语言/退出状态变化时重建），并对 BLE 扫描回调增加 150ms 节流。
+
+#### 启动提速与交互体验
+- **首帧即显主菜单**：移除阻塞启动页等待框，主界面与导航菜单在首帧直接渲染；`main()` 阶段并行预热两套着色器；主内容区改为按需懒挂载分页，首帧仅构建当前设备页。
+- **非阻塞快速自动重连**：自动重连推迟至首帧渲染后执行，新增静默权限/蓝牙预检（`canAutoReconnect`）并将盲等超时从 ~80s 缩短至 ~12s；连接中状态页新增「取消重连」与「去扫描页」快捷操作。
+
+#### 图标居中与排版修复
+- **全应用图标严格居中**：修复 `GlassChipSurface` 内部 `Stack` 默认左上角对齐导致全部选项卡片图标偏心的根因；同步校正 `OptionTile`、`SectionCard`、`CollapsibleSection`、`HeadphonesArt`、扫描列表、品牌标识与单实例提示页图标的几何居中。
+- **修复多处窄屏布局缺陷**：修复窄屏下实验室页底部「重新读取控制项」操作栏被悬浮导航栏遮挡的问题；修复设置页窄屏文本溢出（66px）及目标 MAC 输入框未同步外部状态变更的问题。
+
+#### 稳定性、BLE 协议与自动化发布
+- **连接抢占与并发安全**：引入连接代次（`_connectEpoch`）与手动抢占机制，手动点击连接可立刻中止进行中的自动重连；`Session` 补全 `_disposed` 保护与 `refreshBattery` / `rename` / `powerOff` 串行队列化。
+- **协商提速与失败校验**：`EdifierEngine._negotiate()` 优先读取降噪与音效等交互状态，再读取设备标识；修复 `setAmbientLevel` 与 `setLdac` 在完全无响应时误报成功的缺陷。
+- **资源安全与自动化 CI**：修复离屏 `ui.Image` 释放竞态与退出流程重入问题；新增真实着色器渲染测试与 UI 回归测试；新增 GitHub Actions 自动发版工作流（`.github/workflows/release.yml`）。
+
+---
+
+### English Release Notes
+
+#### Visual Redesign: Liquid Glass 26 Optical System
+- **Rewritten Liquid Glass 26 Shaders**: Rebuilt `shaders/glass_pane.frag` and `shaders/dock_lens.frag` based on the AuraPlayer Liquid Glass 26 / Kyant0 Backdrop optical model — featuring `1.5×` expanded-corner smooth surface normals, `circleMap` concave bevel refraction, corner-modulated chromatic dispersion, vibrancy boost, and crisp 45° twin-lobe specular rims while removing artificial full-perimeter rainbow borders.
+- **Balanced Light & Dark Legibility**: Tuned frosted blur (`GlassBlur.bar = 8`), tint opacity, and fallback surfaces across cards, hero header, and floating dock so text and controls remain legible over scrolled content.
+- **Fixed Floating Dock Lens Physics**: Fixed asymmetric swipe deformation (now stretches symmetrically using `velocity.abs()`), added `onHorizontalDragCancel` recovery and capsule bounds clamping, and enabled live accent highlighting under the sliding lens.
+
+#### VRAM & GPU/CPU Performance
+- **Zero Idle GPU / VRAM Churn**: Eliminated the infinite 200ms (5 FPS) `GlassBackdrop` animation loop that continuously triggered cascading offscreen `toImageSync` captures and glass redraws while idle.
+- **>95% Lower Backdrop VRAM**: Added `maxTextureDimension` capping to `GlassCapture` (backdrop texture capped at 320px, cutting 4K memory from ~8 MB to ~230 KB), capped content capture at `1.25x` DPR, and switched dock lens capture to dynamic `1.5x–2.5x` scaling with a single debounced timer.
+- **4–8× Faster Fragment Shader**: Reduced `glass_pane.frag` from up to 96 texture fetches/px down to a 9-tap Vogel frost pass + 4-tap corner-modulated optical dispersion; `GlassSurface` now allocates `FragmentShader` lazily only when real glass optics are active.
+- **Eliminated Redundant Rebuilds**: Cached `FitTheme.light` / `FitTheme.dark`, scoped `FitApp` rebuilds to theme/locale/quit changes only, and throttled BLE scan discovery bursts to 150ms.
+
+#### Faster Startup & UX
+- **Instant Menu on Frame 1**: Removed the blocking `_Boot` loading screen so `HomeShell` and the navigation bar/rail appear immediately on the first frame; prewarmed both fragment shaders concurrently in `main()`; converted `LiquidPageView` to lazy tab mounting.
+- **Faster Non-Blocking Auto-Reconnect**: Deferred auto-reconnect to post-first-frame with non-prompting permission/adapter prechecks (`canAutoReconnect`) and reduced worst-case wait from ~80s to ~12s; added **Cancel** and **Go to Scan** actions on the connecting view.
+
+#### Icon Centering & Layout Fixes
+- **Pixel-Centered Icons Across the App**: Fixed the root cause in `GlassChipSurface` (`Stack` defaulting to top-start alignment), and centered icons across `OptionTile`, `SectionCard`, `CollapsibleSection`, `HeadphonesArt`, `ScanPage`, brand logo, and `AlreadyRunning`.
+- **Narrow-Screen Layout Fixes**: Fixed `LabPage` footer bar being hidden behind `GlassDock` on narrow screens, fixed a 66px row overflow in `SettingsPage`, and synchronized `_TargetMacEditor` with external preference updates.
+
+#### Stability, BLE Protocol & Automated Release CI
+- **Connection Preemption & Concurrency Safety**: Added `_connectEpoch` so manual connection attempts immediately cancel in-flight auto-reconnect loops; guarded `Session.notifyListeners` after dispose and serialized `refreshBattery`, `rename`, and `powerOff` operations.
+- **Protocol Ordering & Accuracy**: Prioritized interactive controls before identity reads in `EdifierEngine._negotiate()`, and fixed `setAmbientLevel` / `setLdac` falsely returning `true` on complete timeout.
+- **Memory Safety & Release Automation**: Added safe deferred `ui.Image` disposal, re-entrancy guard on app quit, real shader runtime + UI regression tests, and an automated GitHub Actions release workflow (`.github/workflows/release.yml`).
+
 ## 0.8.22 — 2026-12-14
 
 ### 性能优化

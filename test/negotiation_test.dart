@@ -368,4 +368,36 @@ void main() {
     await engine.dispose();
     await device.close();
   });
+
+  test('完全静默时 setAmbientLevel / setLdac 返回 false，不误报成功', () async {
+    final device = FakeHeadset();
+    final engine = EdifierEngine(link: device);
+    engine.start();
+    await engine.negotiate();
+
+    device.silent = true;
+    expect(await engine.setAmbientLevel(AmbientLevel.vocal), isFalse);
+    expect(await engine.setLdac(LdacMode.off), isFalse);
+    await engine.dispose();
+    await device.close();
+  });
+
+  test('协商优先读取交互控制项（降噪/场景/音效），再读固件与指纹', () async {
+    final device = FakeHeadset();
+    final engine = EdifierEngine(link: device);
+    engine.start();
+    await engine.negotiate();
+
+    final cmds = device.sent.map((e) => e.$1).toList();
+    final noiseIdx = cmds.indexOf(Op.noiseGet);
+    final eqIdx = cmds.indexOf(Op.soundEffectGet);
+    final fwIdx = cmds.indexOf(Op.firmwareGet);
+    expect(noiseIdx, greaterThanOrEqualTo(0));
+    expect(eqIdx, greaterThanOrEqualTo(0));
+    expect(fwIdx, greaterThan(noiseIdx));
+    expect(fwIdx, greaterThan(eqIdx));
+
+    await engine.dispose();
+    await device.close();
+  });
 }
